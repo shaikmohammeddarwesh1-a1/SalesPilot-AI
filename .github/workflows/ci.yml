@@ -14,3 +14,12 @@ jobs:
       - run: python tests/test_reliability.py
       - run: python tests/test_integrations.py
       - run: python tests/test_dashboard.py
+      - run: python tests/test_benchmark.py
+      - run: python tests/benchmark.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: offline-evaluation-evidence
+          path: |
+            docs/evaluation_results.json
+            docs/sample_report.json
+            docs/baseline_benchmark.json

@@ -61,7 +61,7 @@ flowchart LR
  W --> API[Python API]
  API --> P[Policy and qualification]
  P --> K[Product catalog]
- P --> L[LLM wording adapter]
+ P --> L[Structured LLM planner]
  L --> G[Output guard]
  G --> P
  P --> T[Booking and escalation]
@@ -113,7 +113,7 @@ python tests/evaluate.py
 python tests/http_smoke.py
 ```
 
-The expanded regression suite covers 16 scenarios, including consent variants, invalid input, decision audit, closed-lead behavior and simulated failure. Check the latest CI run for the actual result. Tests deliberately run without live model credentials; passing tests do not establish LLM accuracy or commercial conversion uplift.
+The regression suite covers 61 cases across sales workflows, planner, reliability, integration adapters, dashboard and benchmark scoring, plus HTTP smoke testing. Check the latest CI run for the actual result. Tests deliberately run without live model credentials; passing tests do not establish LLM accuracy or commercial conversion uplift.
 
 ### Business measurement plan
 
@@ -145,7 +145,7 @@ The expanded regression suite covers 16 scenarios, including consent variants, i
 - Python standard library and SQLite minimize setup time for reviewers. A single worker process is intentional for this prototype; production would use a durable task queue and managed database.
 - Exact price quotes and bookings are server-controlled. The model can propose allowlisted booking, callback and escalation actions, but cannot authorize discounts, execute arbitrary commands or call external tools. The output guard is a limited heuristic, not a complete defense against hallucination.
 - Qualification is a transparent readiness heuristic: budget known (25), staff known (25), matching plan (35), consent (15). It is **not** a conversion prediction.
-- API errors use a labeled deterministic fallback. Structured planning runs outside the write transaction; the server rechecks critical lead state before accepting a proposal. The legacy wording adapter remains only for the original benchmark harness.
+- API errors use a labeled deterministic fallback. Structured planning runs outside the write transaction; the server rechecks critical lead state before accepting a proposal. The current benchmark evaluates the structured planner rather than the legacy wording adapter.
 - The scheduler and bookings are simulations; no actual merchant messages or Shopify appointments are created.
 - Public hosting requires HTTPS, a demo password, appropriate secret management, persistent storage and cost review. Never use real customer records in this shared sandbox.
 - Live accuracy, latency, token costs and conversion impact need a real controlled pilot. No such results are claimed.
@@ -167,6 +167,17 @@ Confirmed sandbox demo bookings can be exported as timezone-correct `.ics` calen
 ## Dashboard and analytics (Phase 4)
 
 The dashboard reads actual synthetic CRM events from `/api/insights`, including active lead priority, eligible follow-ups, UTC activity, response modes, failure reasons, delivery states and estimated model-only cost per sandbox booking. CRM filtering and CSV export run in the browser. The dashboard is responsive and dependency-free. A static illustrative preview is included above; browser rendering has not yet been independently verified.
+
+## Reproducible model evaluation (Phase 5)
+
+A labeled dataset of 26 synthetic cases evaluates intent, budget/staff extraction, allowed action matching, reply guard, latency and estimated cost. The offline keyword baseline is intentionally simple, not the full sales agent. CI publishes offline evaluation artifacts; live model results require explicit paid API execution.
+
+```bash
+python tests/benchmark.py
+python tests/benchmark.py --live --models MODEL_A,MODEL_B --limit 3
+```
+
+Replace model IDs with supported models available in your API account. Omit `--limit` for the full evaluation. Optional `--rates` accepts a JSON file with model-specific USD-per-million token rates. See [benchmark protocol](docs/benchmark.md) and [labeled dataset](tests/benchmark_cases.json). No live results are claimed.
 
 ## Repository map
 
