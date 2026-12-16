@@ -25,14 +25,14 @@ Shaik Mohammed Darwesh · NIT Agartala
 
 **For HR:** This repository demonstrates business discovery, engineering, AI integration, sales workflow automation, testing and deployment preparation. No installation of third-party Python packages is needed for local evaluation.
 
-> Submission status: local application and public source code; cloud deployment and live model benchmarking have not been completed. Without an API key the system uses a clearly labeled deterministic fallback. The LLM proposes structured intent, evidence-backed fields and allowlisted actions; deterministic policies validate and execute them. Live structured-output calls remain unverified.
+> Submission status: local application and public source code; cloud deployment remains pending; candidate-reported live model benchmarking is documented. Without an API key the system uses a clearly labeled deterministic fallback. The LLM proposes structured intent, evidence-backed fields and allowlisted actions; deterministic policies validate and execute them. A successful live structured-output call was reported by the candidate.
 
 ## Submission at a glance
 
 - **61 automated regression cases passed**, plus HTTP smoke testing, in the [verified Phase 5 CI run](https://github.com/shaikmohammeddarwesh1-a1/SalesPilot-AI/actions/runs/49769506377).
 - **26 labeled benchmark scenarios** with a reproducible scoring harness and downloadable offline CI evidence.
 - **Reviewer walkthrough:** [start here](docs/reviewer-guide.md) for the shortest evaluation path.
-- **Deployment:** container-ready, local execution verified by CI; no hosted backend or paid-model benchmark verified.
+- **Deployment:** container-ready, local execution verified by CI; no hosted backend verified; live Groq comparison reported.
 
 ## Reviewer preview
 
@@ -49,7 +49,7 @@ Use a Groq Free account with eligible GPT-OSS models; check account limits and d
 ```powershell
 $env:AI_PROVIDER = "groq"
 $env:GROQ_API_KEY = "YOUR_GROQ_KEY"
-$env:AI_MODEL = "openai/gpt-oss-20b"
+$env:AI_MODEL = "openai/gpt-oss-120b"
 python app.py
 ```
 
@@ -59,7 +59,7 @@ For a small live benchmark:
 python tests/benchmark.py --live --models openai/gpt-oss-20b,openai/gpt-oss-120b --limit 3 --delay 12
 ```
 
-Groq limits vary by account; see [limits](https://console.groq.com/docs/rate-limits). Zero model cost is a free-plan assumption, not a verified billing result. No live call has yet been verified. See [free-tier setup](docs/free-tier.md).
+Groq limits vary by account; see [limits](https://console.groq.com/docs/rate-limits). Zero model cost is a free-plan assumption, not a verified billing result. Candidate-reported live calls succeeded; see the [benchmark summary](docs/live-benchmark-summary.md). See [free-tier setup](docs/free-tier.md).
 
 ## Quick start
 
@@ -126,6 +126,8 @@ See [full demonstration guide](docs/final_demo.md) for additional scenarios.
 
 ## Evaluation and evidence
 
+**Live model selection:** GPT-OSS 120B passed 12/26 complete checks versus 7/26 for GPT-OSS 20B, with 19/26 versus 13/26 valid responses. Median latency was 724.60 ms versus 527.75 ms. [Full reported summary](docs/live-benchmark-summary.md). HTTP failures and limited reply-guard performance remain open issues; raw per-case evidence is pending.
+
 | Evidence | Where to find it |
 |---|---|
 | Original offline regression results | [Baseline results](docs/evaluation_results.json) |
@@ -157,11 +159,11 @@ The regression suite covers 61 cases across sales workflows, planner, reliabilit
 | Requirement | Implementation | Status |
 |---|---|---|
 | Business understanding | [Business and technical report](docs/assignment.md) | Documented |
-| Model selection and integration | Configurable API adapter and fallback | Implemented; live verification pending |
+| Model selection and integration | Configurable API adapter and fallback | Implemented; candidate-reported live verification |
 | End-to-end sales agent | Chat, lead state, catalog, booking, escalation | Local workflow |
 | Autonomous follow-ups | Consent, due dates, retry limits, contextual messages | Internal web inbox only |
 | Reporting and business intelligence | Dashboard, daily cumulative report, objections | Implemented |
-| AI evaluation | Regression and benchmark harness | Offline evidence; live benchmark pending |
+| AI evaluation | Regression and benchmark harness | Offline evidence and candidate-reported live benchmark |
 | Mandatory demonstration | [Scenario guide](docs/final_demo.md) | Local demo |
 | Live deployment | Docker and Render configuration | Not deployed |
 | Estimated unit economics | [Technical report](docs/assignment.md) | Assumption-based estimates |
@@ -174,11 +176,11 @@ The regression suite covers 61 cases across sales workflows, planner, reliabilit
 - API errors use a labeled deterministic fallback. Structured planning runs outside the write transaction; the server rechecks critical lead state before accepting a proposal. The current benchmark evaluates the structured planner rather than the legacy wording adapter.
 - The scheduler and bookings are simulations; no actual merchant messages or Shopify appointments are created.
 - Public hosting requires HTTPS, a demo password, appropriate secret management, persistent storage and cost review. Never use real customer records in this shared sandbox.
-- Live accuracy, latency, token costs and conversion impact need a real controlled pilot. No such results are claimed.
+- Live synthetic planner accuracy and latency are reported; actual token costs and commercial conversion impact remain unverified.
 
 ## Structured AI planning (Phase 1)
 
-The planner uses a strict JSON schema for intent, optional budget/staff values, verbatim evidence, an optional timestamp and a draft reply. The backend validates types, evidence and allowed actions. Booking and callback require an explicit customer request with a timezone-aware timestamp; consent and qualification remain server-controlled. Remote inference runs outside the write transaction. Mocked planner tests exercise natural-language extraction and policy boundaries; no paid API call has been verified.
+The planner uses a strict JSON schema for intent, optional budget/staff values, verbatim evidence, an optional timestamp and a draft reply. The backend validates types, evidence and allowed actions. Booking and callback require an explicit customer request with a timezone-aware timestamp; consent and qualification remain server-controlled. Remote inference runs outside the write transaction. Mocked planner tests exercise natural-language extraction and policy boundaries; live Groq structured output was reported by the candidate.
 
 See [planner design](docs/planner.md) and [planner tests](tests/test_planner.py).
 
@@ -196,14 +198,14 @@ The dashboard reads actual synthetic CRM events from `/api/insights`, including 
 
 ## Reproducible model evaluation (Phase 5)
 
-A labeled dataset of 26 synthetic cases evaluates intent, budget/staff extraction, allowed action matching, reply guard, latency and estimated cost. The offline keyword baseline is intentionally simple, not the full sales agent. CI publishes offline evaluation artifacts; live model results require explicit paid API execution.
+A labeled dataset of 26 synthetic cases evaluates intent, budget/staff extraction, allowed action matching, reply guard, latency and estimated cost. The offline keyword baseline is intentionally simple, not the full sales agent. CI publishes offline evaluation artifacts; live model results require explicit external API execution.
 
 ```bash
 python tests/benchmark.py
 python tests/benchmark.py --live --models MODEL_A,MODEL_B --limit 3
 ```
 
-Replace model IDs with supported models available in your API account. Omit `--limit` for the full evaluation. Optional `--rates` accepts a JSON file with model-specific USD-per-million token rates. See [benchmark protocol](docs/benchmark.md) and [labeled dataset](tests/benchmark_cases.json). No live results are claimed.
+Replace model IDs with supported models available in your API account. Omit `--limit` for the full evaluation. Optional `--rates` accepts a JSON file with model-specific USD-per-million token rates. See [benchmark protocol](docs/benchmark.md) and [labeled dataset](tests/benchmark_cases.json). See [live benchmark summary](docs/live-benchmark-summary.md) for the candidate-reported results and limitations.
 
 ## Repository map
 
