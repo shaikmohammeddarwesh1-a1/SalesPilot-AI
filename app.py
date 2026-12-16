@@ -142,7 +142,7 @@ def chat():
                 if not recommend(l) or l['status'] in ('lost','escalated','opted_out'): raise ValueError()
                 inserted=c.execute('INSERT OR IGNORE INTO bookings VALUES(?,?,?,?)',(uuid.uuid4().hex,i,slot.isoformat(),stamp())).rowcount; b=c.execute('SELECT * FROM bookings WHERE lead=?',(i,)).fetchone();
                 if inserted: enqueue(c,i,'booking_invite','Synthetic demo booked for '+b['slot']+'. Calendar file available in CRM.')
-                 c.execute("UPDATE leads SET status='converted',due=NULL WHERE id=?",(i,)); reply='Demo booking recorded in the sandbox for '+b['slot']+'. No real Shopify appointment was created.'
+                c.execute("UPDATE leads SET status='converted',due=NULL WHERE id=?",(i,)); reply='Demo booking recorded in the sandbox for '+b['slot']+'. No real Shopify appointment was created.'
             except ValueError: reply='First provide a matching budget and staff count, then enter confirm demo followed by a future ISO timestamp with timezone.'
         elif declined(text):
             reason='lead declined'
