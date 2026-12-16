@@ -10,3 +10,4 @@ jobs:
           python-version: '3.12'
       - run: python tests/evaluate.py
       - run: python tests/http_smoke.py
+      - run: python tests/test_planner.py

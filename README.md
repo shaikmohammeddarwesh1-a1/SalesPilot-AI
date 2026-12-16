@@ -25,7 +25,7 @@ Shaik Mohammed Darwesh · NIT Agartala
 
 **For HR:** This repository demonstrates business discovery, engineering, AI integration, sales workflow automation, testing and deployment preparation. No installation of third-party Python packages is needed for local evaluation.
 
-> Submission status: local application and public source code; cloud deployment and live model benchmarking have not been completed. Without an API key the system uses a clearly labeled deterministic fallback. The LLM currently handles wording, not autonomous tool selection.
+> Submission status: local application and public source code; cloud deployment and live model benchmarking have not been completed. Without an API key the system uses a clearly labeled deterministic fallback. The LLM proposes structured intent, evidence-backed fields and allowlisted actions; deterministic policies validate and execute them. Live structured-output calls remain unverified.
 
 ## Quick start
 
@@ -135,17 +135,24 @@ The expanded regression suite covers 16 scenarios, including consent variants, i
 ## Engineering decisions and limitations
 
 - Python standard library and SQLite minimize setup time for reviewers. A single worker process is intentional for this prototype; production would use a durable task queue and managed database.
-- Exact price quotes and bookings are server-controlled. The model cannot authorize discounts, execute arbitrary commands or call external tools. The output guard is a limited heuristic, not a complete defense against hallucination.
+- Exact price quotes and bookings are server-controlled. The model can propose allowlisted booking, callback and escalation actions, but cannot authorize discounts, execute arbitrary commands or call external tools. The output guard is a limited heuristic, not a complete defense against hallucination.
 - Qualification is a transparent readiness heuristic: budget known (25), staff known (25), matching plan (35), consent (15). It is **not** a conversion prediction.
-- API errors use a labeled deterministic fallback. The current model call still runs inside the request transaction; a production system should separate model inference from DB writes and revalidate state before commit.
+- API errors use a labeled deterministic fallback. Structured planning runs outside the write transaction; the server rechecks critical lead state before accepting a proposal. The legacy wording adapter remains only for the original benchmark harness.
 - The scheduler and bookings are simulations; no actual merchant messages or Shopify appointments are created.
 - Public hosting requires HTTPS, a demo password, appropriate secret management, persistent storage and cost review. Never use real customer records in this shared sandbox.
 - Live accuracy, latency, token costs and conversion impact need a real controlled pilot. No such results are claimed.
+
+## Structured AI planning (Phase 1)
+
+The planner uses a strict JSON schema for intent, optional budget/staff values, verbatim evidence, an optional timestamp and a draft reply. The backend validates types, evidence and allowed actions. Booking and callback require an explicit customer request with a timezone-aware timestamp; consent and qualification remain server-controlled. Remote inference runs outside the write transaction. Mocked planner tests exercise natural-language extraction and policy boundaries; no paid API call has been verified.
+
+See [planner design](docs/planner.md) and [planner tests](tests/test_planner.py).
 
 ## Repository map
 
 ```text
 app.py                     Sales policies, model adapter, CRM, reporting
+planner.py                 Structured LLM proposals and evidence validation
 server.py                  HTTP transport and demo authentication
 catalog.json               Editable product knowledge snapshot
 static/index.html          Sales workspace and audit UI

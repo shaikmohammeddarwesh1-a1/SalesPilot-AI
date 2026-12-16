@@ -4,6 +4,7 @@ from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from contextlib import contextmanager
 from server import App, request, jsonify, send_from_directory
+from planner import propose, validate_plan, authorized_command
 ROOT = Path(__file__).parent
 DB = os.getenv('DB_PATH', str(ROOT/'sales.db'))
 MODEL = os.getenv('OPENAI_MODEL','gpt-5.4-mini')
@@ -70,9 +71,23 @@ def products(): return jsonify(catalog())
 def chat():
     d=request.get_json(); i=d['lead']; text=d['text']; t=time.perf_counter(); mode='policy'; tokens=0; cost=0; failure_code=None; reason='customer inquiry'
     if not isinstance(text,str) or not text.strip() or len(text)>4000: raise ValueError('Message must contain 1 to 4000 characters')
-    text=text.strip(); low=text.lower()
+    text=text.strip(); original=text; low=text.lower(); plan=None; planner_failure=None; planner_tokens=0; planner_cost=0
+    # Read context before remote inference; do not hold a write transaction during planning.
     with db() as c:
-        l=lead(c,i); before=l['status']; history=[{'role':r['role'],'content':r['body']} for r in c.execute("SELECT role,body FROM messages WHERE lead=? AND role IN ('user','assistant') ORDER BY id",(i,))]; record(c,i,'user',text)
+        snapshot=lead(c,i); context=[{'role':r['role'],'content':r['body']} for r in c.execute("SELECT role,body FROM messages WHERE lead=? AND role IN ('user','assistant') ORDER BY id DESC LIMIT 6",(i,))][::-1]
+    explicit_policy=re.search(r'opt.?out|unsubscribe|stop (contact|messag|send|email|text|call)|do not (contact|email|text|call|message)|no further (communication|contact|messages|emails|calls)|don.t (contact|email|text|call|message)|stop reaching out|leave me alone|remove me from|not interested|discount|coupon|human|escalate',low) or low.startswith(('callback ','confirm demo '))
+    if not explicit_policy and not d.get('simulate_failure') and os.getenv('OPENAI_API_KEY') and snapshot['status'] not in ('lost','escalated','opted_out'):
+        try:
+            plan,planner_tokens,planner_cost=propose(context,snapshot,catalog(),original,MODEL)
+            plan=validate_plan(plan,original)
+            command=authorized_command(plan,original)
+            if command: text=command; low=text.lower()
+        except Exception as exc: planner_failure=type(exc).__name__; plan=None
+    with db() as c:
+        c.execute('BEGIN IMMEDIATE'); l=lead(c,i); before=l['status']; history=[{'role':r['role'],'content':r['body']} for r in c.execute("SELECT role,body FROM messages WHERE lead=? AND role IN ('user','assistant') ORDER BY id",(i,))]; record(c,i,'user',original)
+        # Discard stale proposals if lead state changed while waiting for the model.
+        if plan is not None and any(l[k]!=snapshot[k] for k in ('budget','staff','status','consent','plan','attempts','due')):
+            plan=None; text=original; low=original.lower(); planner_failure='STALE_LEAD_STATE'
         # Consent revocation outranks all other intents and cancels pending outreach.
         if re.search(r'opt.?out|unsubscribe|stop (contact|messag|send|email|text|call)|do not (contact|email|text|call|message)|no further (communication|contact|messages|emails|calls)|don.t (contact|email|text|call|message)|stop reaching out|leave me alone|remove me from',low):
             reason='consent revoked'
@@ -106,32 +121,43 @@ def chat():
             # Explicit fields have deterministic validation; contradictory values require clarification.
             budgets=re.findall(r'budget\s*(?:is|of|:|=)?\s*(?:rs\.?|inr|₹)?\s*([\d,]+)',low); staffs=re.findall(r'(\d+)\s*(?:staff|employees|team members)',low)
             bs={int(x.replace(',','')) for x in budgets}; ss={int(x) for x in staffs}
+            # Model extraction may supplement, never override explicit deterministic evidence.
+            if plan:
+                if not bs and plan['budget'] is not None: bs.add(plan['budget'])
+                if not ss and plan['staff'] is not None: ss.add(plan['staff'])
             if len(bs)>1 or len(ss)>1: reason='conflicting fields'; reply='I noticed conflicting requirements. Please confirm one monthly budget and one additional staff count.'
             elif any(x>100000000 for x in bs) or any(x>10000 for x in ss) or re.search(r'budget\s*(?:is|of|:|=)?\s*-\d|[-]\d+\s*(?:staff|employees|team members)',low): reason='invalid numeric fields'; reply='Please provide a non-negative monthly budget and a valid staff count.'
             else:
                 for field,values in [('budget',bs),('staff',ss)]:
                     if values: c.execute(f'UPDATE leads SET {field}=? WHERE id=?',(next(iter(values)),i))
                 l=lead(c,i); p=recommend(l)
-                if re.search(r'competitor|woocommerce|wix',low): c.execute("UPDATE leads SET objection='competitor' WHERE id=?",(i,))
-                elif re.search(r'expensive|costly|too much',low): c.execute("UPDATE leads SET objection='price' WHERE id=?",(i,))
+                if re.search(r'competitor|woocommerce|wix',low) or (plan and plan['intent']=='compare'): c.execute("UPDATE leads SET objection='competitor' WHERE id=?",(i,))
+                elif re.search(r'expensive|costly|too much',low) or (plan and plan['intent']=='price_objection'): c.execute("UPDATE leads SET objection='price' WHERE id=?",(i,))
                 status='qualified' if p else 'engaged'; due=stamp(now()+timedelta(days=1)) if l['consent'] and l['attempts']<3 and l['status'] not in ('converted','lost','escalated') else None
                 c.execute("UPDATE leads SET status=CASE WHEN status IN ('converted','lost','escalated') THEN status ELSE ? END,plan=?,due=? WHERE id=?",(status,p['id'] if p else None,due,i))
                 if p: fallback=f"Based on your budget and staff needs, {p['name']} fits: {p['features']}. Would you like a demo?"
                 elif l['budget'] is None or l['staff'] is None: fallback='What is your monthly budget in INR and how many additional staff accounts do you need? Example: budget 8000, 3 staff.'
                 else: fallback='No published monthly plan matches both requirements. Would you prefer to revise your budget or staff needs, or speak to a human?'
-                if re.search(r'competitor|woocommerce|wix',low): fallback='Compare total subscription, hosting, payment fees, staff access and maintenance. I cannot verify competitor prices here. '+fallback
+                if re.search(r'competitor|woocommerce|wix',low) or (plan and plan['intent']=='compare'): fallback='Compare total subscription, hosting, payment fees, staff access and maintenance. I cannot verify competitor prices here. '+fallback
                 try:
                     if d.get('simulate_failure'): raise RuntimeError('Simulated failure')
-                    reply,tokens,cost=model_reply(history,l,p,text); mode='llm'
+                    if plan is None: raise RuntimeError(planner_failure or 'Planner unavailable')
+                    # Use model's proposed wording only after a limited output guard.
+                    reply=plan['reply']
+                    if not reply.strip() or re.search(r'\d|discount approved|booking confirmed|booked for|free plan|guarantee',reply,re.I): raise ValueError('Planner reply rejected')
+                    mode='llm'
                 except Exception as exc:
                     reply=fallback; mode='fallback'; failure_code=type(exc).__name__ if os.getenv('OPENAI_API_KEY') else 'NO_API_KEY'
+                    if planner_failure: failure_code=planner_failure
                     if d.get('simulate_failure'): failure_code='SIMULATED_FAILURE'
                 reason='catalog fit' if p else 'qualification incomplete or no fit'
                 if p: reply+=f"\nDemo India catalog snapshot: {p['name']} INR {p['monthly']:,}/month (monthly billing), INR {p['annual_monthly']:,}/month equivalent (annual option where applicable). Plus is a starting quote. Verify at https://www.shopify.com/in/pricing."
+        tokens+=planner_tokens; cost+=planner_cost
+        if plan and mode=='policy': reason+=' (validated model proposal)'
         ms=round((time.perf_counter()-t)*1000); record(c,i,'assistant',reply,mode,ms,tokens,cost)
         l=lead(c,i); c.execute('UPDATE leads SET summary=? WHERE id=?',(f"Status: {l['status']}; budget: {l['budget']}; staff: {l['staff']}; plan: {l['plan']}; objection: {l['objection']}",i))
         score=qualification(l)['score']; c.execute('INSERT INTO decisions(lead,created,mode,before_status,after_status,reason,score,latency_ms,failure_code) VALUES(?,?,?,?,?,?,?,?,?)',(i,stamp(),mode,before,l['status'],reason,score,ms,failure_code))
-    return jsonify(reply=reply,mode=mode,latency_ms=ms,decision={'reason':reason,'score':score,'failure_code':failure_code})
+    return jsonify(reply=reply,mode=mode,latency_ms=ms,decision={'reason':reason,'score':score,'failure_code':failure_code,'planner_intent':plan['intent'] if plan else None})
 @app.get('/api/leads/<i>/decisions')
 def decisions(i):
     with db() as c:
