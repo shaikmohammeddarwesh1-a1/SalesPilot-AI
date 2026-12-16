@@ -152,6 +152,10 @@ See [planner design](docs/planner.md) and [planner tests](tests/test_planner.py)
 
 The service now supports client request IDs for transactional replay protection, conservative handling of ambiguous money fields and action requests, expanded consent rules, a limited prompt-injection filter, strict escalation requests, SQLite WAL mode, and basic HTTP security headers. Regression coverage includes concurrent booking, stale model state, duplicate requests and rejected outputs. The security boundary remains a prototype, not a comprehensive security audit. See [reliability design](docs/reliability.md) and [adversarial tests](tests/test_reliability.py).
 
+## External integration adapters (Phase 3)
+
+Confirmed sandbox demo bookings can be exported as timezone-correct `.ics` calendar events from the workspace. Optional SMTP test delivery queues follow-ups, booking invitations and management reports to one administrator-configured authorized test inbox. The default is internal delivery only. No real Shopify appointment or customer email is created. See [integration guide](docs/integrations.md) and [offline integration tests](tests/test_integrations.py).
+
 ## Repository map
 
 ```text

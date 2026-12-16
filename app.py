@@ -5,6 +5,7 @@ from pathlib import Path
 from contextlib import contextmanager
 from server import App, request, jsonify, send_from_directory
 from planner import propose, validate_plan, authorized_command
+from integrations import calendar_invite, enabled as smtp_enabled, send_test_message
 from policy import is_optout, unsafe_instruction, human_request, declined, ambiguous_request, ambiguous_numbers, safe_reply
 ROOT = Path(__file__).parent
 DB = os.getenv('DB_PATH', str(ROOT/'sales.db'))
@@ -34,6 +35,7 @@ def init():
     CREATE INDEX IF NOT EXISTS idx_messages_lead ON messages(lead,id);
     CREATE INDEX IF NOT EXISTS idx_leads_due ON leads(status,consent,due);
     CREATE INDEX IF NOT EXISTS idx_decisions_lead ON decisions(lead,id);
+    CREATE TABLE IF NOT EXISTS delivery_jobs(outbox_id INTEGER PRIMARY KEY,state TEXT NOT NULL DEFAULT 'pending',attempts INTEGER NOT NULL DEFAULT 0,next_attempt TEXT NOT NULL,error TEXT);
     CREATE TABLE IF NOT EXISTS request_receipts(lead TEXT NOT NULL,request_id TEXT NOT NULL,body TEXT NOT NULL,response TEXT NOT NULL,PRIMARY KEY(lead,request_id));
     ''')
 def lead(c,i):
@@ -138,7 +140,9 @@ def chat():
                 slot=datetime.fromisoformat(text[13:].strip().replace('Z','+00:00'))
                 if slot.tzinfo is None or slot<=now(): raise ValueError()
                 if not recommend(l) or l['status'] in ('lost','escalated','opted_out'): raise ValueError()
-                c.execute('INSERT OR IGNORE INTO bookings VALUES(?,?,?,?)',(uuid.uuid4().hex,i,slot.isoformat(),stamp())); b=c.execute('SELECT slot FROM bookings WHERE lead=?',(i,)).fetchone(); c.execute("UPDATE leads SET status='converted',due=NULL WHERE id=?",(i,)); reply='Demo booking recorded in the sandbox for '+b['slot']+'. No real Shopify appointment was created.'
+                inserted=c.execute('INSERT OR IGNORE INTO bookings VALUES(?,?,?,?)',(uuid.uuid4().hex,i,slot.isoformat(),stamp())).rowcount; b=c.execute('SELECT * FROM bookings WHERE lead=?',(i,)).fetchone();
+                if inserted: enqueue(c,i,'booking_invite','Synthetic demo booked for '+b['slot']+'. Calendar file available in CRM.')
+                 c.execute("UPDATE leads SET status='converted',due=NULL WHERE id=?",(i,)); reply='Demo booking recorded in the sandbox for '+b['slot']+'. No real Shopify appointment was created.'
             except ValueError: reply='First provide a matching budget and staff count, then enter confirm demo followed by a future ISO timestamp with timezone.'
         elif declined(text):
             reason='lead declined'
@@ -194,7 +198,43 @@ def decisions(i):
         return jsonify(qualification=qualification(l),decisions=rows)
 @app.get('/api/health')
 def capabilities():
-    return jsonify(model_configured=bool(os.getenv('OPENAI_API_KEY')),model=MODEL,delivery='synthetic web inbox',booking='sandbox')
+    return jsonify(model_configured=bool(os.getenv('OPENAI_API_KEY')),model=MODEL,delivery='SMTP authorized test inbox' if smtp_enabled() else 'synthetic web inbox',booking='sandbox with calendar export')
+@app.get('/api/leads/<i>/calendar')
+def calendar_file(i):
+    with db() as c:
+        lead(c,i); b=c.execute('SELECT * FROM bookings WHERE lead=?',(i,)).fetchone()
+        if not b: raise ValueError('No booking recorded')
+        return calendar_invite(dict(b)), 'text/calendar; charset=utf-8'
+
+def enqueue(c,i,kind,body):
+    row=c.execute('INSERT INTO outbox(lead,kind,body,created) VALUES(?,?,?,?)',(i,kind,body,stamp()))
+    if smtp_enabled(): c.execute('INSERT INTO delivery_jobs(outbox_id,next_attempt) VALUES(?,?)',(row.lastrowid,stamp()))
+
+def deliver_pending():
+    # Single worker claims each job transactionally. Ambiguous SMTP failures are not retried automatically.
+    if not smtp_enabled(): return
+    with db() as c:
+        c.execute('BEGIN IMMEDIATE')
+        row=c.execute("SELECT o.*,j.attempts FROM delivery_jobs j JOIN outbox o ON o.id=j.outbox_id WHERE j.state='pending' AND j.next_attempt<=? ORDER BY o.id LIMIT 1",(stamp(),)).fetchone()
+        if not row: return
+        row=dict(row); invite=None
+        if row['lead']:
+            l=lead(c,row['lead'])
+            if not l['consent'] or (row['kind']=='followup' and l['status'] not in ('engaged','qualified')):
+                c.execute("UPDATE delivery_jobs SET state='cancelled' WHERE outbox_id=?",(row['id'],)); return
+            if row['kind']=='booking_invite':
+                b=c.execute('SELECT * FROM bookings WHERE lead=?',(row['lead'],)).fetchone()
+                if b: invite=calendar_invite(dict(b))
+        c.execute("UPDATE delivery_jobs SET state='sending',attempts=attempts+1 WHERE outbox_id=?",(row['id'],))
+    # Only the explicitly configured test inbox receives messages. No real lead addresses are used.
+    try: send_test_message(row,invite); state='sent'; error=None
+    except Exception as exc: state='review'; error=type(exc).__name__
+    with db() as c: c.execute('UPDATE delivery_jobs SET state=?,error=? WHERE outbox_id=?',(state,error,row['id']))
+
+@app.get('/api/delivery')
+def deliveries():
+    with db() as c: return jsonify([dict(x) for x in c.execute('SELECT * FROM delivery_jobs ORDER BY outbox_id DESC')])
+
 def metrics(c):
     ls=[dict(r) for r in c.execute('SELECT * FROM leads')]; n=len(ls); counts={s:sum(x['status']==s for x in ls) for s in ['new','engaged','qualified','converted','lost','escalated','opted_out']}; demand={p['id']:sum(x['plan']==p['id'] for x in ls) for p in catalog()}; objections={k:sum(x['objection']==k for x in ls) for k in set(x['objection'] for x in ls) if k}; m=dict(c.execute("SELECT COUNT(*) interactions,COALESCE(AVG(ms),0) latency_ms,COALESCE(SUM(cost),0) cost_usd,COALESCE(SUM(tokens),0) tokens,COALESCE(SUM(mode='fallback'),0) fallback_count FROM messages WHERE role='assistant'").fetchone()); return dict(leads=n,status=counts,demand=demand,objections=objections,conversion_rate=round(100*counts['converted']/n,2) if n else 0,**m)
 def worker_tick(force_report=False):
@@ -204,10 +244,11 @@ def worker_tick(force_report=False):
             missing='monthly budget' if l['budget'] is None else ('additional staff count' if l['staff'] is None else 'plan requirements')
             context={'price':'review billing options','competitor':'compare total ownership costs','discount':'request human review'}.get(l['objection'],f'revisit your {l["plan"] or "store"} requirements')
             body=f"Hello {l['name']}, would you like to {context}? We can clarify your {missing}. You may opt out at any time."
-            c.execute('INSERT INTO outbox(lead,kind,body,created) VALUES(?,?,?,?)',(l['id'],'followup',body,stamp())); record(c,l['id'],'assistant',body,'scheduler'); a=l['attempts']+1; c.execute('UPDATE leads SET attempts=?,due=? WHERE id=?',(a,stamp(now()+timedelta(days=2**a)) if a<3 else None,l['id']))
+            enqueue(c,l['id'],'followup',body); record(c,l['id'],'assistant',body,'scheduler'); a=l['attempts']+1; c.execute('UPDATE leads SET attempts=?,due=? WHERE id=?',(a,stamp(now()+timedelta(days=2**a)) if a<3 else None,l['id']))
         day=now().date().isoformat(); m=metrics(c); top=max(m['objections'],key=m['objections'].get) if m['objections'] else 'none'; advice={'price':'Review affordability and billing comparisons.','competitor':'Prepare verified comparison material.','discount':'Review discount escalation policy.'}.get(top,'Collect more data and review unqualified leads.'); body=json.dumps({'metrics':m,'top_objection':top,'recommendation':advice,'followup_queue':c.execute("SELECT COUNT(*) FROM leads WHERE consent=1 AND due IS NOT NULL").fetchone()[0],'scope':'Cumulative snapshot, not daily-period cohort'},indent=2)
         if (force_report or now().hour >= 18) and not c.execute('SELECT 1 FROM reports WHERE day=?',(day,)).fetchone():
-            c.execute('INSERT INTO reports VALUES(?,?,?)',(day,body,stamp())); c.execute('INSERT INTO outbox(lead,kind,body,created) VALUES(?,?,?,?)',(None,'management_report',body,stamp()))
+            c.execute('INSERT INTO reports VALUES(?,?,?)',(day,body,stamp())); enqueue(c,None,'management_report',body)
+    deliver_pending()
 @app.get('/api/dashboard')
 def dashboard():
     with db() as c: return jsonify(metrics(c))
