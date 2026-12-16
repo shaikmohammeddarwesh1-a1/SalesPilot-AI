@@ -14,6 +14,7 @@ def catalog(): return json.loads((ROOT/'catalog.json').read_text())
 @contextmanager
 def db():
     c=sqlite3.connect(DB, timeout=25); c.row_factory=sqlite3.Row
+    c.execute('PRAGMA busy_timeout=25000')
     try:
         with c: yield c
     finally: c.close()
@@ -24,6 +25,10 @@ def init():
     CREATE TABLE IF NOT EXISTS bookings(id TEXT PRIMARY KEY,lead TEXT UNIQUE,slot TEXT,created TEXT);
     CREATE TABLE IF NOT EXISTS outbox(id INTEGER PRIMARY KEY,lead TEXT,kind TEXT,body TEXT,created TEXT);
     CREATE TABLE IF NOT EXISTS reports(day TEXT PRIMARY KEY,body TEXT,created TEXT);
+    CREATE TABLE IF NOT EXISTS decisions(id INTEGER PRIMARY KEY,lead TEXT NOT NULL,created TEXT NOT NULL,mode TEXT NOT NULL,before_status TEXT,after_status TEXT,reason TEXT,score INTEGER,latency_ms INTEGER,failure_code TEXT);
+    CREATE INDEX IF NOT EXISTS idx_messages_lead ON messages(lead,id);
+    CREATE INDEX IF NOT EXISTS idx_leads_due ON leads(status,consent,due);
+    CREATE INDEX IF NOT EXISTS idx_decisions_lead ON decisions(lead,id);
     ''')
 def lead(c,i):
     r=c.execute('SELECT * FROM leads WHERE id=?',(i,)).fetchone()
@@ -31,6 +36,10 @@ def lead(c,i):
     return dict(r)
 def record(c,i,role,body,mode='system',ms=0,tokens=0,cost=0):
     c.execute('INSERT INTO messages(lead,role,body,created,mode,ms,tokens,cost) VALUES(?,?,?,?,?,?,?,?)',(i,role,body,stamp(),mode,ms,tokens,cost))
+def qualification(l):
+    # Transparent readiness heuristic, not a probability of purchase.
+    components={'budget known':25 if l['budget'] is not None else 0,'staff known':25 if l['staff'] is not None else 0,'plan fits':35 if recommend(l) else 0,'outreach consent':15 if l['consent'] else 0}
+    return {'score':sum(components.values()),'components':components,'interpretation':'Operational readiness, not predicted conversion probability'}
 def recommend(l):
     if l['staff'] is None or l['budget'] is None: return None
     return next((p for p in catalog() if p['id']!='plus' and p['staff']>=l['staff'] and p['monthly']<=l['budget']),None)
@@ -59,24 +68,31 @@ def messages(i):
 def products(): return jsonify(catalog())
 @app.post('/api/chat')
 def chat():
-    d=request.get_json(); i=d['lead']; text=str(d['text'])[:4000]; t=time.perf_counter(); low=text.lower(); mode='policy'; tokens=0; cost=0
+    d=request.get_json(); i=d['lead']; text=d['text']; t=time.perf_counter(); mode='policy'; tokens=0; cost=0; failure_code=None; reason='customer inquiry'
+    if not isinstance(text,str) or not text.strip() or len(text)>4000: raise ValueError('Message must contain 1 to 4000 characters')
+    text=text.strip(); low=text.lower()
     with db() as c:
-        l=lead(c,i); history=[{'role':r['role'],'content':r['body']} for r in c.execute("SELECT role,body FROM messages WHERE lead=? AND role IN ('user','assistant') ORDER BY id",(i,))]; record(c,i,'user',text)
+        l=lead(c,i); before=l['status']; history=[{'role':r['role'],'content':r['body']} for r in c.execute("SELECT role,body FROM messages WHERE lead=? AND role IN ('user','assistant') ORDER BY id",(i,))]; record(c,i,'user',text)
         # Consent revocation outranks all other intents and cancels pending outreach.
-        if re.search(r'opt.?out|unsubscribe|stop (contact|messag|send)|do not contact|no further communication|don.t contact|stop reaching out',low):
+        if re.search(r'opt.?out|unsubscribe|stop (contact|messag|send|email|text|call)|do not (contact|email|text|call|message)|no further (communication|contact|messages|emails|calls)|don.t (contact|email|text|call|message)|stop reaching out|leave me alone|remove me from',low):
+            reason='consent revoked'
             c.execute("UPDATE leads SET consent=0,due=NULL,status=CASE WHEN status='converted' THEN status ELSE 'opted_out' END WHERE id=?",(i,)); reply='Understood. Future outreach has been cancelled.'
-        elif l['status']=='opted_out': reply='You opted out. I can answer inbound requests after a new consented lead is created; no outreach will be sent.'
+        elif l['status']=='opted_out' or (l['status']=='converted' and not l['consent'] and low.startswith('callback ')): reply='You opted out. I can answer inbound requests after a new consented lead is created; no outreach will be sent.'
         elif low.startswith('callback '):
+            reason='callback request'
             try:
                 slot=datetime.fromisoformat(text[9:].strip().replace('Z','+00:00'))
                 if slot.tzinfo is None or slot<=now() or not l['consent'] or l['status'] in ('converted','lost','escalated') or l['attempts']>=3: raise ValueError()
                 c.execute("UPDATE leads SET due=?,status=CASE WHEN status='new' THEN 'engaged' ELSE status END WHERE id=?",(stamp(slot.astimezone(timezone.utc)),i)); reply='Callback scheduled in the web inbox for '+slot.isoformat()+'.'
             except ValueError: reply='A callback requires consent, an active lead and a future ISO timestamp with timezone.'
         elif 'discount' in low or 'coupon' in low:
+            reason='discount policy'
             c.execute("UPDATE leads SET objection='discount' WHERE id=?",(i,)); reply='I cannot authorize discounts. I can compare published billing options or request a human review.'
         elif 'human' in low or 'escalate' in low:
+            reason='human escalation'
             c.execute("UPDATE leads SET status=CASE WHEN status='converted' THEN status ELSE 'escalated' END,due=NULL WHERE id=?",(i,)); c.execute('INSERT INTO outbox(lead,kind,body,created) VALUES(?,?,?,?)',(i,'human_review',text,stamp())); reply='A human review request has been recorded in the demo CRM.'
         elif low.startswith('confirm demo '):
+            reason='demo booking request'
             try:
                 slot=datetime.fromisoformat(text[13:].strip().replace('Z','+00:00'))
                 if slot.tzinfo is None or slot<=now(): raise ValueError()
@@ -84,12 +100,14 @@ def chat():
                 c.execute('INSERT OR IGNORE INTO bookings VALUES(?,?,?,?)',(uuid.uuid4().hex,i,slot.isoformat(),stamp())); b=c.execute('SELECT slot FROM bookings WHERE lead=?',(i,)).fetchone(); c.execute("UPDATE leads SET status='converted',due=NULL WHERE id=?",(i,)); reply='Demo booking recorded in the sandbox for '+b['slot']+'. No real Shopify appointment was created.'
             except ValueError: reply='First provide a matching budget and staff count, then enter confirm demo followed by a future ISO timestamp with timezone.'
         elif re.search(r'not interested|no longer interested',low):
+            reason='lead declined'
             c.execute("UPDATE leads SET status=CASE WHEN status='converted' THEN status ELSE 'lost' END,due=NULL,objection='not interested' WHERE id=?",(i,)); reply='Thank you for your time. I will close this sales inquiry.'
         else:
             # Explicit fields have deterministic validation; contradictory values require clarification.
             budgets=re.findall(r'budget\s*(?:is|of|:|=)?\s*(?:rs\.?|inr|₹)?\s*([\d,]+)',low); staffs=re.findall(r'(\d+)\s*(?:staff|employees|team members)',low)
             bs={int(x.replace(',','')) for x in budgets}; ss={int(x) for x in staffs}
-            if len(bs)>1 or len(ss)>1: reply='I noticed conflicting requirements. Please confirm one monthly budget and one additional staff count.'
+            if len(bs)>1 or len(ss)>1: reason='conflicting fields'; reply='I noticed conflicting requirements. Please confirm one monthly budget and one additional staff count.'
+            elif any(x>100000000 for x in bs) or any(x>10000 for x in ss) or re.search(r'budget\s*(?:is|of|:|=)?\s*-\d|[-]\d+\s*(?:staff|employees|team members)',low): reason='invalid numeric fields'; reply='Please provide a non-negative monthly budget and a valid staff count.'
             else:
                 for field,values in [('budget',bs),('staff',ss)]:
                     if values: c.execute(f'UPDATE leads SET {field}=? WHERE id=?',(next(iter(values)),i))
@@ -105,18 +123,32 @@ def chat():
                 try:
                     if d.get('simulate_failure'): raise RuntimeError('Simulated failure')
                     reply,tokens,cost=model_reply(history,l,p,text); mode='llm'
-                except Exception: reply=fallback; mode='fallback'
-                if p: reply+=f"\nPublished India catalog: {p['name']} INR {p['monthly']:,}/month (monthly billing), INR {p['annual_monthly']:,}/month equivalent (annual option where applicable). Plus is a starting quote. Verify at https://www.shopify.com/in/pricing."
+                except Exception as exc:
+                    reply=fallback; mode='fallback'; failure_code=type(exc).__name__ if os.getenv('OPENAI_API_KEY') else 'NO_API_KEY'
+                    if d.get('simulate_failure'): failure_code='SIMULATED_FAILURE'
+                reason='catalog fit' if p else 'qualification incomplete or no fit'
+                if p: reply+=f"\nDemo India catalog snapshot: {p['name']} INR {p['monthly']:,}/month (monthly billing), INR {p['annual_monthly']:,}/month equivalent (annual option where applicable). Plus is a starting quote. Verify at https://www.shopify.com/in/pricing."
         ms=round((time.perf_counter()-t)*1000); record(c,i,'assistant',reply,mode,ms,tokens,cost)
         l=lead(c,i); c.execute('UPDATE leads SET summary=? WHERE id=?',(f"Status: {l['status']}; budget: {l['budget']}; staff: {l['staff']}; plan: {l['plan']}; objection: {l['objection']}",i))
-    return jsonify(reply=reply,mode=mode,latency_ms=ms)
+        score=qualification(l)['score']; c.execute('INSERT INTO decisions(lead,created,mode,before_status,after_status,reason,score,latency_ms,failure_code) VALUES(?,?,?,?,?,?,?,?,?)',(i,stamp(),mode,before,l['status'],reason,score,ms,failure_code))
+    return jsonify(reply=reply,mode=mode,latency_ms=ms,decision={'reason':reason,'score':score,'failure_code':failure_code})
+@app.get('/api/leads/<i>/decisions')
+def decisions(i):
+    with db() as c:
+        l=lead(c,i); rows=[dict(r) for r in c.execute('SELECT * FROM decisions WHERE lead=? ORDER BY id DESC LIMIT 50',(i,))]
+        return jsonify(qualification=qualification(l),decisions=rows)
+@app.get('/api/health')
+def capabilities():
+    return jsonify(model_configured=bool(os.getenv('OPENAI_API_KEY')),model=MODEL,delivery='synthetic web inbox',booking='sandbox')
 def metrics(c):
     ls=[dict(r) for r in c.execute('SELECT * FROM leads')]; n=len(ls); counts={s:sum(x['status']==s for x in ls) for s in ['new','engaged','qualified','converted','lost','escalated','opted_out']}; demand={p['id']:sum(x['plan']==p['id'] for x in ls) for p in catalog()}; objections={k:sum(x['objection']==k for x in ls) for k in set(x['objection'] for x in ls) if k}; m=dict(c.execute("SELECT COUNT(*) interactions,COALESCE(AVG(ms),0) latency_ms,COALESCE(SUM(cost),0) cost_usd,COALESCE(SUM(tokens),0) tokens,COALESCE(SUM(mode='fallback'),0) fallback_count FROM messages WHERE role='assistant'").fetchone()); return dict(leads=n,status=counts,demand=demand,objections=objections,conversion_rate=round(100*counts['converted']/n,2) if n else 0,**m)
 def worker_tick(force_report=False):
     with db() as c:
         c.execute('BEGIN IMMEDIATE')
         for l in c.execute("SELECT * FROM leads WHERE consent=1 AND due<=? AND attempts<3 AND status IN ('engaged','qualified')",(stamp(),)).fetchall():
-            body=f"Hello {l['name']}, would you like to revisit your {l['plan'] or 'store'} requirements? You may opt out at any time."
+            missing='monthly budget' if l['budget'] is None else ('additional staff count' if l['staff'] is None else 'plan requirements')
+            context={'price':'review billing options','competitor':'compare total ownership costs','discount':'request human review'}.get(l['objection'],f'revisit your {l["plan"] or "store"} requirements')
+            body=f"Hello {l['name']}, would you like to {context}? We can clarify your {missing}. You may opt out at any time."
             c.execute('INSERT INTO outbox(lead,kind,body,created) VALUES(?,?,?,?)',(l['id'],'followup',body,stamp())); record(c,l['id'],'assistant',body,'scheduler'); a=l['attempts']+1; c.execute('UPDATE leads SET attempts=?,due=? WHERE id=?',(a,stamp(now()+timedelta(days=2**a)) if a<3 else None,l['id']))
         day=now().date().isoformat(); m=metrics(c); top=max(m['objections'],key=m['objections'].get) if m['objections'] else 'none'; advice={'price':'Review affordability and billing comparisons.','competitor':'Prepare verified comparison material.','discount':'Review discount escalation policy.'}.get(top,'Collect more data and review unqualified leads.'); body=json.dumps({'metrics':m,'top_objection':top,'recommendation':advice,'followup_queue':c.execute("SELECT COUNT(*) FROM leads WHERE consent=1 AND due IS NOT NULL").fetchone()[0],'scope':'Cumulative snapshot, not daily-period cohort'},indent=2)
         if (force_report or now().hour >= 18) and not c.execute('SELECT 1 FROM reports WHERE day=?',(day,)).fetchone():

@@ -42,6 +42,16 @@ with tempfile.TemporaryDirectory() as tmp:
         i=create('Escalation'); chat(i,'human please'); assert get(i)['status']=='escalated'; assert any(x['lead']==i and x['kind']=='human_review' for x in call('GET','/api/outbox'))
     def report():
         a.worker_tick(True); a.worker_tick(True); rows=[x for x in call('GET','/api/outbox') if x['kind']=='management_report']; assert len(rows)==1; assert 'recommendation' in json.loads(rows[0]['body']); (Path(__file__).parents[1]/'docs'/'sample_report.json').write_text(rows[0]['body'])
-    for fn in [undecided,competitor,discount,returning,contradictory,failure,optout,conversion,followup,escalation,report]: check(fn.__name__,fn)
+    def extended_optout():
+        i=create('Opt out email'); chat(i,'budget 8000, 3 staff'); chat(i,'Please stop emailing me'); assert get(i)['consent']==0 and get(i)['due'] is None
+    def negative_budget():
+        i=create('Invalid'); chat(i,'budget -5000, 3 staff'); assert get(i)['budget'] is None
+    def invalid_message():
+        i=create('Invalid message'); result,status=a.app.dispatch('POST','/api/chat',{'lead':i,'text':'   '}); assert status==400
+    def audit():
+        i=create('Audit'); chat(i,'budget 8000, 3 staff',simulate_failure=True); audit=call('GET',f'/api/leads/{i}/decisions'); assert audit['qualification']['score']==100; assert audit['decisions'][0]['failure_code']=='SIMULATED_FAILURE'; assert audit['decisions'][0]['after_status']=='qualified'
+    def terminal_consent():
+        i=create('Terminal'); chat(i,'budget 8000, 3 staff'); chat(i,'not interested'); chat(i,'What about Wix?'); assert get(i)['status']=='lost' and get(i)['due'] is None
+    for fn in [undecided,competitor,discount,returning,contradictory,failure,optout,conversion,followup,escalation,extended_optout,negative_budget,invalid_message,audit,terminal_consent,report]: check(fn.__name__,fn)
     output={'mode':'offline deterministic fallback; no live model calls','results':results,'passed':sum(x['result']=='PASS' for x in results),'total':len(results),'metrics':call('GET','/api/dashboard')}
     print(json.dumps(output,indent=2)); (Path(__file__).parents[1]/'docs'/'evaluation_results.json').write_text(json.dumps(output,indent=2)); sys.exit(output['passed']!=output['total'])
