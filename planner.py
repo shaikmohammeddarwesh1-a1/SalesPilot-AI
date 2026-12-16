@@ -114,7 +114,8 @@ def propose(history, lead, catalog, text, model):
         payload["reasoning_effort"]="low"
         payload["max_completion_tokens"]=1600
     req = urllib.request.Request(endpoint,
-        data=json.dumps(payload).encode(), headers={"Authorization": "Bearer "+key, "Content-Type": "application/json"})
+        data=json.dumps(payload).encode(), headers={"Authorization": "Bearer "+key, "Content-Type": "application/json",
+                 "User-Agent": "SalesPilot-AI/1.0", "Accept": "application/json"})
     with urllib.request.urlopen(req, timeout=15) as response:
         data = json.load(response)
     usage = data.get("usage", {})
