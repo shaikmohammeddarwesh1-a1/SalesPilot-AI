@@ -27,6 +27,13 @@ Shaik Mohammed Darwesh · NIT Agartala
 
 > Submission status: local application and public source code; cloud deployment and live model benchmarking have not been completed. Without an API key the system uses a clearly labeled deterministic fallback. The LLM proposes structured intent, evidence-backed fields and allowlisted actions; deterministic policies validate and execute them. Live structured-output calls remain unverified.
 
+## Submission at a glance
+
+- **61 automated regression cases passed**, plus HTTP smoke testing, in the [verified Phase 5 CI run](https://github.com/shaikmohammeddarwesh1-a1/SalesPilot-AI/actions/runs/49769506377).
+- **26 labeled benchmark scenarios** with a reproducible scoring harness and downloadable offline CI evidence.
+- **Reviewer walkthrough:** [start here](docs/reviewer-guide.md) for the shortest evaluation path.
+- **Deployment:** container-ready, local execution verified by CI; no hosted backend or paid-model benchmark verified.
+
 ## Reviewer preview
 
 ![Illustrative sales dashboard layout](docs/dashboard-preview.svg)

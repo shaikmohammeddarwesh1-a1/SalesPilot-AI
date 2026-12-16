@@ -16,6 +16,17 @@ jobs:
       - run: python tests/test_dashboard.py
       - run: python tests/test_benchmark.py
       - run: python tests/benchmark.py
+      - run: docker build -t salespilot-ci .
+      - name: Container health check
+        run: |
+          docker run -d --name salespilot-ci -p 127.0.0.1:8000:8000 -e DEMO_PASSWORD=ci-only salespilot-ci
+          trap 'docker logs salespilot-ci; docker rm -f salespilot-ci' EXIT
+          for attempt in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:8000/health; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8000/health
+          curl -fsS -u demo:ci-only http://127.0.0.1:8000/api/health
       - uses: actions/upload-artifact@v4
         with:
           name: offline-evaluation-evidence
