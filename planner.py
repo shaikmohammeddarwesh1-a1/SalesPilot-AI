@@ -26,7 +26,7 @@ SCHEMA = {
 def validate_plan(plan, text):
     if not isinstance(plan, dict) or set(plan) != FIELDS:
         raise ValueError("Invalid planner schema")
-    if plan["intent"] not in INTENTS or not isinstance(plan["reply"], str) or len(plan["reply"]) > 1200:
+    if not isinstance(plan["intent"],str) or plan["intent"] not in INTENTS or not isinstance(plan["reply"], str) or len(plan["reply"]) > 1200:
         raise ValueError("Invalid intent or reply")
     for field, maximum, marker in [
         ("budget", 100000000, r"budget|afford|spend|per month|monthly|inr|rs\.?|₹"),

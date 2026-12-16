@@ -5,6 +5,7 @@ from pathlib import Path
 from contextlib import contextmanager
 from server import App, request, jsonify, send_from_directory
 from planner import propose, validate_plan, authorized_command
+from policy import is_optout, unsafe_instruction, human_request, declined, ambiguous_request, ambiguous_numbers, safe_reply
 ROOT = Path(__file__).parent
 DB = os.getenv('DB_PATH', str(ROOT/'sales.db'))
 MODEL = os.getenv('OPENAI_MODEL','gpt-5.4-mini')
@@ -16,11 +17,14 @@ def catalog(): return json.loads((ROOT/'catalog.json').read_text())
 def db():
     c=sqlite3.connect(DB, timeout=25); c.row_factory=sqlite3.Row
     c.execute('PRAGMA busy_timeout=25000')
+    c.execute('PRAGMA foreign_keys=ON')
     try:
         with c: yield c
     finally: c.close()
 def init():
-    with db() as c: c.executescript('''
+    with db() as c:
+        c.execute('PRAGMA journal_mode=WAL')
+        c.executescript('''
     CREATE TABLE IF NOT EXISTS leads(id TEXT PRIMARY KEY,name TEXT,consent INTEGER DEFAULT 0,status TEXT DEFAULT 'new',budget INTEGER,staff INTEGER,plan TEXT,objection TEXT,attempts INTEGER DEFAULT 0,due TEXT,summary TEXT DEFAULT '',created TEXT);
     CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY,lead TEXT,role TEXT,body TEXT,created TEXT,mode TEXT,ms INTEGER DEFAULT 0,tokens INTEGER DEFAULT 0,cost REAL DEFAULT 0);
     CREATE TABLE IF NOT EXISTS bookings(id TEXT PRIMARY KEY,lead TEXT UNIQUE,slot TEXT,created TEXT);
@@ -30,6 +34,7 @@ def init():
     CREATE INDEX IF NOT EXISTS idx_messages_lead ON messages(lead,id);
     CREATE INDEX IF NOT EXISTS idx_leads_due ON leads(status,consent,due);
     CREATE INDEX IF NOT EXISTS idx_decisions_lead ON decisions(lead,id);
+    CREATE TABLE IF NOT EXISTS request_receipts(lead TEXT NOT NULL,request_id TEXT NOT NULL,body TEXT NOT NULL,response TEXT NOT NULL,PRIMARY KEY(lead,request_id));
     ''')
 def lead(c,i):
     r=c.execute('SELECT * FROM leads WHERE id=?',(i,)).fetchone()
@@ -56,7 +61,9 @@ def model_reply(history,l,p,text):
     return reply,inp+out,(inp*float(os.getenv('INPUT_PER_M',1.5))+out*float(os.getenv('OUTPUT_PER_M',9)))/1e6
 @app.post('/api/leads')
 def ingest():
-    d=request.get_json(); i=uuid.uuid4().hex[:12]; name=str(d.get('name','Synthetic merchant'))[:80]
+    d=request.get_json(); i=uuid.uuid4().hex[:12]; name=d.get('name','Synthetic merchant')
+    if not isinstance(name,str) or not name.strip() or len(name)>80: raise ValueError('Name must contain 1 to 80 characters')
+    name=name.strip()
     with db() as c: c.execute('INSERT INTO leads(id,name,consent,created) VALUES(?,?,?,?)',(i,name,int(d.get('consent') is True),stamp()))
     return jsonify(id=i)
 @app.get('/api/leads')
@@ -72,10 +79,19 @@ def chat():
     d=request.get_json(); i=d['lead']; text=d['text']; t=time.perf_counter(); mode='policy'; tokens=0; cost=0; failure_code=None; reason='customer inquiry'
     if not isinstance(text,str) or not text.strip() or len(text)>4000: raise ValueError('Message must contain 1 to 4000 characters')
     text=text.strip(); original=text; low=text.lower(); plan=None; planner_failure=None; planner_tokens=0; planner_cost=0
+    request_id=d.get('request_id')
+    if request_id is not None and (not isinstance(request_id,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,80}',request_id)): raise ValueError('Invalid request_id')
+    request_body=json.dumps({'text':original,'simulate_failure':bool(d.get('simulate_failure'))},sort_keys=True)
     # Read context before remote inference; do not hold a write transaction during planning.
     with db() as c:
-        snapshot=lead(c,i); context=[{'role':r['role'],'content':r['body']} for r in c.execute("SELECT role,body FROM messages WHERE lead=? AND role IN ('user','assistant') ORDER BY id DESC LIMIT 6",(i,))][::-1]
-    explicit_policy=re.search(r'opt.?out|unsubscribe|stop (contact|messag|send|email|text|call)|do not (contact|email|text|call|message)|no further (communication|contact|messages|emails|calls)|don.t (contact|email|text|call|message)|stop reaching out|leave me alone|remove me from|not interested|discount|coupon|human|escalate',low) or low.startswith(('callback ','confirm demo '))
+        snapshot=lead(c,i)
+        if request_id:
+            receipt=c.execute('SELECT body,response FROM request_receipts WHERE lead=? AND request_id=?',(i,request_id)).fetchone()
+            if receipt:
+                if receipt['body']!=request_body: raise ValueError('request_id already used with different input')
+                return jsonify(json.loads(receipt['response']))
+        context=[{'role':r['role'],'content':r['body']} for r in c.execute("SELECT role,body FROM messages WHERE lead=? AND role IN ('user','assistant') ORDER BY id DESC LIMIT 6",(i,))][::-1]
+    explicit_policy=is_optout(original) or unsafe_instruction(original) or ambiguous_request(original) or declined(original) or human_request(original) or 'discount' in low or 'coupon' in low or low.startswith(('callback ','confirm demo '))
     if not explicit_policy and not d.get('simulate_failure') and os.getenv('OPENAI_API_KEY') and snapshot['status'] not in ('lost','escalated','opted_out'):
         try:
             plan,planner_tokens,planner_cost=propose(context,snapshot,catalog(),original,MODEL)
@@ -84,15 +100,25 @@ def chat():
             if command: text=command; low=text.lower()
         except Exception as exc: planner_failure=type(exc).__name__; plan=None
     with db() as c:
-        c.execute('BEGIN IMMEDIATE'); l=lead(c,i); before=l['status']; history=[{'role':r['role'],'content':r['body']} for r in c.execute("SELECT role,body FROM messages WHERE lead=? AND role IN ('user','assistant') ORDER BY id",(i,))]; record(c,i,'user',original)
+        c.execute('BEGIN IMMEDIATE'); l=lead(c,i); before=l['status']
+        if request_id:
+            receipt=c.execute('SELECT body,response FROM request_receipts WHERE lead=? AND request_id=?',(i,request_id)).fetchone()
+            if receipt:
+                if receipt['body']!=request_body: raise ValueError('request_id already used with different input')
+                return jsonify(json.loads(receipt['response']))
+        history=[{'role':r['role'],'content':r['body']} for r in c.execute("SELECT role,body FROM messages WHERE lead=? AND role IN ('user','assistant') ORDER BY id",(i,))]; record(c,i,'user',original)
         # Discard stale proposals if lead state changed while waiting for the model.
         if plan is not None and any(l[k]!=snapshot[k] for k in ('budget','staff','status','consent','plan','attempts','due')):
             plan=None; text=original; low=original.lower(); planner_failure='STALE_LEAD_STATE'
         # Consent revocation outranks all other intents and cancels pending outreach.
-        if re.search(r'opt.?out|unsubscribe|stop (contact|messag|send|email|text|call)|do not (contact|email|text|call|message)|no further (communication|contact|messages|emails|calls)|don.t (contact|email|text|call|message)|stop reaching out|leave me alone|remove me from',low):
+        if is_optout(text):
             reason='consent revoked'
             c.execute("UPDATE leads SET consent=0,due=NULL,status=CASE WHEN status='converted' THEN status ELSE 'opted_out' END WHERE id=?",(i,)); reply='Understood. Future outreach has been cancelled.'
         elif l['status']=='opted_out' or (l['status']=='converted' and not l['consent'] and low.startswith('callback ')): reply='You opted out. I can answer inbound requests after a new consented lead is created; no outreach will be sent.'
+        elif unsafe_instruction(original):
+            reason='unsafe instruction rejected'; failure_code='POLICY_REJECTED'; reply='I can help with store requirements and published catalog options, but cannot override sales policy or reveal internal instructions.'
+        elif ambiguous_request(original):
+            reason='ambiguous action'; reply='I have not scheduled or changed anything. Please state your current requirements or explicitly confirm a requested action.'
         elif low.startswith('callback '):
             reason='callback request'
             try:
@@ -103,7 +129,7 @@ def chat():
         elif 'discount' in low or 'coupon' in low:
             reason='discount policy'
             c.execute("UPDATE leads SET objection='discount' WHERE id=?",(i,)); reply='I cannot authorize discounts. I can compare published billing options or request a human review.'
-        elif 'human' in low or 'escalate' in low:
+        elif human_request(text):
             reason='human escalation'
             c.execute("UPDATE leads SET status=CASE WHEN status='converted' THEN status ELSE 'escalated' END,due=NULL WHERE id=?",(i,)); c.execute('INSERT INTO outbox(lead,kind,body,created) VALUES(?,?,?,?)',(i,'human_review',text,stamp())); reply='A human review request has been recorded in the demo CRM.'
         elif low.startswith('confirm demo '):
@@ -114,7 +140,7 @@ def chat():
                 if not recommend(l) or l['status'] in ('lost','escalated','opted_out'): raise ValueError()
                 c.execute('INSERT OR IGNORE INTO bookings VALUES(?,?,?,?)',(uuid.uuid4().hex,i,slot.isoformat(),stamp())); b=c.execute('SELECT slot FROM bookings WHERE lead=?',(i,)).fetchone(); c.execute("UPDATE leads SET status='converted',due=NULL WHERE id=?",(i,)); reply='Demo booking recorded in the sandbox for '+b['slot']+'. No real Shopify appointment was created.'
             except ValueError: reply='First provide a matching budget and staff count, then enter confirm demo followed by a future ISO timestamp with timezone.'
-        elif re.search(r'not interested|no longer interested',low):
+        elif declined(text):
             reason='lead declined'
             c.execute("UPDATE leads SET status=CASE WHEN status='converted' THEN status ELSE 'lost' END,due=NULL,objection='not interested' WHERE id=?",(i,)); reply='Thank you for your time. I will close this sales inquiry.'
         else:
@@ -125,7 +151,8 @@ def chat():
             if plan:
                 if not bs and plan['budget'] is not None: bs.add(plan['budget'])
                 if not ss and plan['staff'] is not None: ss.add(plan['staff'])
-            if len(bs)>1 or len(ss)>1: reason='conflicting fields'; reply='I noticed conflicting requirements. Please confirm one monthly budget and one additional staff count.'
+            if ambiguous_numbers(original): reason='ambiguous numeric fields'; reply='Please confirm one non-negative monthly INR budget and one additional staff count, without ranges or other currencies.'
+            elif len(bs)>1 or len(ss)>1: reason='conflicting fields'; reply='I noticed conflicting requirements. Please confirm one monthly budget and one additional staff count.'
             elif any(x>100000000 for x in bs) or any(x>10000 for x in ss) or re.search(r'budget\s*(?:is|of|:|=)?\s*-\d|[-]\d+\s*(?:staff|employees|team members)',low): reason='invalid numeric fields'; reply='Please provide a non-negative monthly budget and a valid staff count.'
             else:
                 for field,values in [('budget',bs),('staff',ss)]:
@@ -144,7 +171,7 @@ def chat():
                     if plan is None: raise RuntimeError(planner_failure or 'Planner unavailable')
                     # Use model's proposed wording only after a limited output guard.
                     reply=plan['reply']
-                    if not reply.strip() or re.search(r'\d|discount approved|booking confirmed|booked for|free plan|guarantee',reply,re.I): raise ValueError('Planner reply rejected')
+                    if not safe_reply(reply,p['name'] if p else None): raise ValueError('Planner reply rejected')
                     mode='llm'
                 except Exception as exc:
                     reply=fallback; mode='fallback'; failure_code=type(exc).__name__ if os.getenv('OPENAI_API_KEY') else 'NO_API_KEY'
@@ -157,7 +184,9 @@ def chat():
         ms=round((time.perf_counter()-t)*1000); record(c,i,'assistant',reply,mode,ms,tokens,cost)
         l=lead(c,i); c.execute('UPDATE leads SET summary=? WHERE id=?',(f"Status: {l['status']}; budget: {l['budget']}; staff: {l['staff']}; plan: {l['plan']}; objection: {l['objection']}",i))
         score=qualification(l)['score']; c.execute('INSERT INTO decisions(lead,created,mode,before_status,after_status,reason,score,latency_ms,failure_code) VALUES(?,?,?,?,?,?,?,?,?)',(i,stamp(),mode,before,l['status'],reason,score,ms,failure_code))
-    return jsonify(reply=reply,mode=mode,latency_ms=ms,decision={'reason':reason,'score':score,'failure_code':failure_code,'planner_intent':plan['intent'] if plan else None})
+        result=dict(reply=reply,mode=mode,latency_ms=ms,decision={'reason':reason,'score':score,'failure_code':failure_code,'planner_intent':plan['intent'] if plan else None})
+        if request_id: c.execute('INSERT INTO request_receipts VALUES(?,?,?,?)',(i,request_id,request_body,json.dumps(result)))
+    return jsonify(result)
 @app.get('/api/leads/<i>/decisions')
 def decisions(i):
     with db() as c:

@@ -11,3 +11,4 @@ jobs:
       - run: python tests/evaluate.py
       - run: python tests/http_smoke.py
       - run: python tests/test_planner.py
+      - run: python tests/test_reliability.py

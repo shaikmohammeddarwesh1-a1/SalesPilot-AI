@@ -148,6 +148,10 @@ The planner uses a strict JSON schema for intent, optional budget/staff values, 
 
 See [planner design](docs/planner.md) and [planner tests](tests/test_planner.py).
 
+## Reliability and security (Phase 2)
+
+The service now supports client request IDs for transactional replay protection, conservative handling of ambiguous money fields and action requests, expanded consent rules, a limited prompt-injection filter, strict escalation requests, SQLite WAL mode, and basic HTTP security headers. Regression coverage includes concurrent booking, stale model state, duplicate requests and rejected outputs. The security boundary remains a prototype, not a comprehensive security audit. See [reliability design](docs/reliability.md) and [adversarial tests](tests/test_reliability.py).
+
 ## Repository map
 
 ```text

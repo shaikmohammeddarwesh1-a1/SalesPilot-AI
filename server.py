@@ -1,5 +1,5 @@
 """Small dependency-free JSON HTTP router for the single-process demo."""
-import json, re, threading, os, base64, hmac
+import json, re, threading, os, base64, hmac, socket
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -34,6 +34,14 @@ class App:
             raise RuntimeError("DEMO_PASSWORD is required for non-local hosting")
         expected="Basic "+base64.b64encode(("demo:"+password).encode()).decode()
         class Handler(BaseHTTPRequestHandler):
+            def setup(self):
+                super().setup(); self.connection.settimeout(30)
+            def end_headers(self):
+                self.send_header('X-Content-Type-Options','nosniff')
+                self.send_header('X-Frame-Options','DENY')
+                self.send_header('Referrer-Policy','no-referrer')
+                self.send_header('Content-Security-Policy',"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+                super().end_headers()
             def handle_request(self):
                 if urlsplit(self.path).path == "/health" and self.command == "GET":
                     self.send_response(200); self.end_headers(); self.wfile.write(b"ok"); return
@@ -41,7 +49,9 @@ class App:
                     self.send_response(401); self.send_header("WWW-Authenticate", 'Basic realm="SalesPilot demo"'); self.end_headers(); return
                 try:
                     size=int(self.headers.get('Content-Length',0))
-                    if size>65536: raise ValueError('Request too large')
+                    if size<0 or size>65536: raise ValueError('Invalid request size')
+                    if self.headers.get('Transfer-Encoding'): raise ValueError('Unsupported transfer encoding')
+                    if self.command=='POST' and self.headers.get('Content-Type','').split(';')[0].strip().lower()!='application/json': raise ValueError('Expected application/json')
                     body=json.loads(self.rfile.read(size)) if size else {}
                     if not isinstance(body,dict): raise ValueError('Expected JSON object')
                     data,status=app.dispatch(self.command,urlsplit(self.path).path,body)
