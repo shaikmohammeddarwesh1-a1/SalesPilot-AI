@@ -9,9 +9,9 @@ Shaik Mohammed Darwesh · NIT Agartala
 [![CI](https://github.com/shaikmohammeddarwesh1-a1/SalesPilot-AI/actions/workflows/ci.yml/badge.svg)](https://github.com/shaikmohammeddarwesh1-a1/SalesPilot-AI/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB)
 ![Data](https://img.shields.io/badge/Data-Synthetic-0F766E)
-![Status](https://img.shields.io/badge/Deployment-Local%20demo-orange)
+[![Hosted demo](https://img.shields.io/badge/Deployment-Render%20demo-blue)](https://salespilot-ai-1kgq.onrender.com)
 
-[Quick start](#quick-start) · [How it works](#how-it-works) · [Evidence](#evaluation-and-evidence) · [Assignment coverage](#assignment-coverage)
+[Hosted demo](https://salespilot-ai-1kgq.onrender.com) · [Quick start](#quick-start) · [How it works](#how-it-works) · [Evidence](#evaluation-and-evidence) · [Assignment coverage](#assignment-coverage)
 
 </div>
 
@@ -25,14 +25,14 @@ Shaik Mohammed Darwesh · NIT Agartala
 
 **For HR:** This repository demonstrates business discovery, engineering, AI integration, sales workflow automation, testing and deployment preparation. No installation of third-party Python packages is needed for local evaluation.
 
-> Submission status: local application and public source code; cloud deployment remains pending; candidate-reported live model benchmarking is documented. Without an API key the system uses a clearly labeled deterministic fallback. The LLM proposes structured intent, evidence-backed fields and allowlisted actions; deterministic policies validate and execute them. A successful live structured-output call was reported by the candidate.
+> Submission status: local application and public source code; a candidate-provided Render deployment URL and live model benchmark are documented; hosted functionality has not yet been independently verified. Without an API key the system uses a clearly labeled deterministic fallback. The LLM proposes structured intent, evidence-backed fields and allowlisted actions; deterministic policies validate and execute them. A successful live structured-output call was reported by the candidate.
 
 ## Submission at a glance
 
 - **61 automated regression cases passed**, plus HTTP smoke testing, in the [verified Phase 5 CI run](https://github.com/shaikmohammeddarwesh1-a1/SalesPilot-AI/actions/runs/49769506377).
 - **26 labeled benchmark scenarios** with a reproducible scoring harness and downloadable offline CI evidence.
 - **Reviewer walkthrough:** [start here](docs/reviewer-guide.md) for the shortest evaluation path.
-- **Deployment:** container-ready, local execution verified by CI; no hosted backend verified; live Groq comparison reported.
+- **Deployment:** container-ready, local execution verified by CI; [Render demo](https://salespilot-ai-1kgq.onrender.com) supplied by candidate; hosted functionality not independently verified. Live Groq comparison reported.
 
 ## Reviewer preview
 
@@ -165,7 +165,7 @@ The regression suite covers 61 cases across sales workflows, planner, reliabilit
 | Reporting and business intelligence | Dashboard, daily cumulative report, objections | Implemented |
 | AI evaluation | Regression and benchmark harness | Offline evidence and candidate-reported live benchmark |
 | Mandatory demonstration | [Scenario guide](docs/final_demo.md) | Local demo |
-| Live deployment | Docker and Render configuration | Not deployed |
+| Live deployment | [Render demo](https://salespilot-ai-1kgq.onrender.com) | Candidate-provided URL; verification pending |
 | Estimated unit economics | [Technical report](docs/assignment.md) | Assumption-based estimates |
 
 ## Engineering decisions and limitations
@@ -221,7 +221,12 @@ Dockerfile / render.yaml   Deployment configuration
 .github/workflows/ci.yml   Repeatable CI
 ```
 
-## Deployment (optional reviewer setup)
+## Hosted demo and deployment
+
+**Open the application:** https://salespilot-ai-1kgq.onrender.com
+
+Login username: `demo`. Obtain the evaluator demo password from the candidate through the submission channel; no secrets are stored in this repository. Free hosting may sleep and lose ephemeral SQLite state. The URL was supplied by the candidate; independent health and authenticated workflow verification are pending. For a reliable alternative, use the local quick start below or above.
+
 
 See [deployment guide](docs/deployment.md). Do not publish credentials. For a local Docker run, supply a temporary demo password and use a localhost-bound port.
 
