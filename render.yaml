@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: salespilot-ai
+    runtime: docker
+    plan: starter
+    healthCheckPath: /health
+    envVars:
+      - key: DEMO_PASSWORD
+        generateValue: true
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: OPENAI_MODEL
+        value: gpt-5.4-mini
+      - key: DB_PATH
+        value: /data/sales.db
+    disk:
+      name: salespilot-data
+      mountPath: /data
+      sizeGB: 1

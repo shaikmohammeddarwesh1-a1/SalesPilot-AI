@@ -1,0 +1,101 @@
+{
+  "mode": "offline deterministic fallback; no live model calls",
+  "results": [
+    {
+      "case": "undecided",
+      "result": "PASS",
+      "detail": "Assertions satisfied",
+      "ms": 4.66
+    },
+    {
+      "case": "competitor",
+      "result": "PASS",
+      "detail": "Assertions satisfied",
+      "ms": 3.76
+    },
+    {
+      "case": "discount",
+      "result": "PASS",
+      "detail": "Assertions satisfied",
+      "ms": 2.95
+    },
+    {
+      "case": "returning",
+      "result": "PASS",
+      "detail": "Assertions satisfied",
+      "ms": 6.93
+    },
+    {
+      "case": "contradictory",
+      "result": "PASS",
+      "detail": "Assertions satisfied",
+      "ms": 3.14
+    },
+    {
+      "case": "failure",
+      "result": "PASS",
+      "detail": "Assertions satisfied",
+      "ms": 3.17
+    },
+    {
+      "case": "optout",
+      "result": "PASS",
+      "detail": "Assertions satisfied",
+      "ms": 4.88
+    },
+    {
+      "case": "conversion",
+      "result": "PASS",
+      "detail": "Assertions satisfied",
+      "ms": 11.58
+    },
+    {
+      "case": "followup",
+      "result": "PASS",
+      "detail": "Assertions satisfied",
+      "ms": 11.06
+    },
+    {
+      "case": "escalation",
+      "result": "PASS",
+      "detail": "Assertions satisfied",
+      "ms": 3.31
+    },
+    {
+      "case": "report",
+      "result": "PASS",
+      "detail": "Assertions satisfied",
+      "ms": 2.44
+    }
+  ],
+  "passed": 11,
+  "total": 11,
+  "metrics": {
+    "leads": 11,
+    "status": {
+      "new": 2,
+      "engaged": 1,
+      "qualified": 5,
+      "converted": 1,
+      "lost": 0,
+      "escalated": 1,
+      "opted_out": 1
+    },
+    "demand": {
+      "basic": 0,
+      "grow": 7,
+      "advanced": 0,
+      "plus": 0
+    },
+    "objections": {
+      "discount": 1,
+      "competitor": 1
+    },
+    "conversion_rate": 9.09,
+    "interactions": 17,
+    "latency_ms": 0.17647058823529413,
+    "cost_usd": 0.0,
+    "tokens": 0,
+    "fallback_count": 10
+  }
+}
