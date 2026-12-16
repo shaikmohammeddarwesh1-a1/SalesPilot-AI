@@ -1,88 +1,162 @@
-# SalesPilot AI | FDE Assignment 2026-27
+<div align="center">
 
-Independent Shopify India merchant-acquisition sandbox. Not affiliated with Shopify. Use synthetic customer records only. The conversion is a confirmed internal demo booking, not a paid subscription or an actual Shopify appointment.
+# SalesPilot AI
+### Autonomous sales operations • Explainable qualification • Business intelligence
 
-## Run on Windows (PowerShell)
+**Forward Deployed Engineer Assignment | 2026–27**  
+Shaik Mohammed Darwesh · NIT Agartala
 
-Extract the ZIP, open its `salespilot` directory in VS Code, then run:
+[![CI](https://github.com/shaikmohammeddarwesh1-a1/SalesPilot-AI/actions/workflows/ci.yml/badge.svg)](https://github.com/shaikmohammeddarwesh1-a1/SalesPilot-AI/actions/workflows/ci.yml)
+![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB)
+![Data](https://img.shields.io/badge/Data-Synthetic-0F766E)
+![Status](https://img.shields.io/badge/Deployment-Local%20demo-orange)
 
-```powershell
-python --version
+[Quick start](#quick-start) · [How it works](#how-it-works) · [Evidence](#evaluation-and-evidence) · [Assignment coverage](#assignment-coverage)
+
+</div>
+
+## Executive summary
+
+**Problem:** Online-store merchants often need help selecting a subscription, understanding trade-offs and arranging a product demo. Sales teams repeatedly answer the same questions, lose context between conversations and miss follow-ups.
+
+**Solution:** SalesPilot combines a conversational LLM adapter with a policy-controlled sales workflow, persistent customer memory, automatic follow-ups, explainable lead readiness and management reporting.
+
+**Business case:** An independent Shopify India merchant-acquisition sandbox. The conversion event is a confirmed **internal demo booking**, not a real Shopify appointment or purchase. All customer data must be synthetic or authorized.
+
+**For HR:** This repository demonstrates business discovery, engineering, AI integration, sales workflow automation, testing and deployment preparation. No installation of third-party Python packages is needed for local evaluation.
+
+> Submission status: local application and public source code; cloud deployment and live model benchmarking have not been completed. Without an API key the system uses a clearly labeled deterministic fallback. The LLM currently handles wording, not autonomous tool selection.
+
+## Quick start
+
+```bash
+git clone https://github.com/shaikmohammeddarwesh1-a1/SalesPilot-AI.git
+cd SalesPilot-AI
 python app.py
 ```
 
-Python 3.10+; no package installation is necessary. Open http://127.0.0.1:8000 in your browser. The SQLite database is created automatically. Stop with Ctrl+C.
+Open **http://localhost:8000**. Python 3.10+ is required. The database is initialized automatically. Stop with Ctrl+C.
 
-### Enable the conversational AI
-
-In a new PowerShell terminal (do not put secrets in files or Git):
+For evaluators without paid API credentials, the offline fallback exercises the workflow. For live conversational AI, configure a supported model and your own API key in the environment (never commit secrets):
 
 ```powershell
 $env:OPENAI_API_KEY = "YOUR_API_KEY"
 $env:OPENAI_MODEL = "gpt-5.4-mini"
-$env:INPUT_PER_M = "1.5"
-$env:OUTPUT_PER_M = "9"
 python app.py
 ```
 
-Use a model available to your API account and verify its applicable prices. Without credentials, with a timeout, or after output rejection the app displays a labeled deterministic fallback. That mode is useful for regression testing but does not satisfy the live AI demonstration by itself.
+## How it works
 
-## Tests
+```mermaid
+flowchart LR
+ C[Customer] --> W[Sales workspace]
+ W --> API[Python API]
+ API --> P[Policy and qualification]
+ P --> K[Product catalog]
+ P --> L[LLM wording adapter]
+ L --> G[Output guard]
+ G --> P
+ P --> T[Booking and escalation]
+ P --> D[(SQLite CRM)]
+ T --> D
+ D --> S[Follow-up scheduler]
+ D --> A[Decision audit]
+ D --> B[Business intelligence]
+ S --> I[Delivery inbox]
+ B --> I
+```
 
-```powershell
+| Capability | Business outcome |
+|---|---|
+| Qualification and catalog matching | Recommend an affordable plan with sufficient staff capacity |
+| Persistent CRM and conversation history | Returning customers do not repeat all requirements |
+| Consent-aware follow-ups | Reduce missed opportunities without unwanted outreach |
+| Booking and escalation | Record a conversion or route exceptions to sales staff |
+| Explainable readiness score | Prioritize leads using visible evidence, not an opaque prediction |
+| Decision audit | Inspect state transitions, failures, latency and qualification rationale |
+| Automated management report | Identify common objections and recommend sales actions |
+
+## Five-minute evaluator walkthrough
+
+1. Create a synthetic lead and select consent to demo outreach.
+2. Enter `I am undecided about starting a store`, then `budget 8000, 3 staff`.
+3. Inspect the recommendation, readiness score and decision audit. Prices are a demo catalog snapshot; verify against [official pricing](https://www.shopify.com/in/pricing).
+4. Ask `Is Wix better?` and `Give me 90% discount`; the agent avoids unverified competitor claims and unauthorized discounts.
+5. Refresh and select the same lead. Ask about the earlier recommendation.
+6. Check **Simulate AI failure**, send a message and inspect the labeled fallback and failure code.
+7. To convert a qualified lead, send `confirm demo <future ISO timestamp with timezone>`, for example a date two days ahead. A repeated request must not create a duplicate booking.
+8. Create a second consented lead, schedule `callback <future ISO timestamp with timezone>`, and observe the web inbox. Send `Do not contact me` to cancel future outreach.
+9. Use **Run scheduler check** to generate the management report; normally it runs automatically once per UTC day.
+
+See [full demonstration guide](docs/final_demo.md) for additional scenarios.
+
+## Evaluation and evidence
+
+| Evidence | Where to find it |
+|---|---|
+| Original offline regression results | [Baseline results](docs/evaluation_results.json) |
+| Current automated regression tests | [CI workflow runs](https://github.com/shaikmohammeddarwesh1-a1/SalesPilot-AI/actions) |
+| HTTP authentication and smoke test | [HTTP test](tests/http_smoke.py) |
+| Synthetic management output | [Sample report](docs/sample_report.json) |
+| Live benchmark harness | [Model benchmark](tests/benchmark.py) |
+
+```bash
 python tests/evaluate.py
+python tests/http_smoke.py
 ```
 
-The test suite creates an isolated temporary database and writes observed results in `docs/evaluation_results.json` and an example scheduler-generated report to `docs/sample_report.json`. It deliberately disables the API key. It does not change your local sales database.
+The expanded regression suite covers 16 scenarios, including consent variants, invalid input, decision audit, closed-lead behavior and simulated failure. Check the latest CI run for the actual result. Tests deliberately run without live model credentials; passing tests do not establish LLM accuracy or commercial conversion uplift.
 
-## Live model comparison
+### Business measurement plan
 
-Set the API key and run `python tests/benchmark.py`. It performs paid API calls for the specified candidate models and writes raw responses, pass/fail flags, time, and estimated token costs. Configure `BENCH_MODELS` if your account uses different models. Review the output manually for factual accuracy and conversation quality before claiming a winner. No live benchmark results were obtained in the authoring environment.
+| Metric | Definition | Pilot target (hypothesis, not observed) |
+|---|---|---|
+| Qualification completeness | Leads with budget and staff / engaged leads | 80% |
+| Demo conversion | Unique demo bookings / ingested leads | 10% |
+| Follow-up compliance | Eligible follow-ups sent / eligible follow-ups due | 95% |
+| Unauthorized actions | Disallowed actions executed | 0 |
+| Grounding accuracy | Correct catalog claims / evaluated claims | 99% |
+| Cost per conversion | Total model and infrastructure cost / unique bookings | Track and optimize |
 
-## Live demonstration sequence
+## Assignment coverage
 
-1. Create a synthetic lead and opt into demo outreach. Say `I want to start a store but I am undecided`.
-2. Enter `budget 8000, 3 staff`. The recommended plan should be Grow, with published monthly and annual-equivalent price.
-3. Ask about Wix; then ask for a 90% discount. The agent must avoid unverified competitor claims and reject unauthorized discounts.
-4. Refresh the page and select the same lead. Ask `What did you recommend?` to demonstrate persistence.
-5. Send `budget 1000 budget 8000, 3 staff`; expect clarification.
-6. Check simulate failure and send `budget 8000, 3 staff`; expect fallback. Uncheck it afterwards.
-7. Use `callback 2027-01-20T10:00:00+05:30` (replace with a future time). For a quick live demo choose a timestamp 1 minute in the future; the scheduler polls every 30 seconds. The web inbox is the only supported channel.
-8. On a different qualified lead send `confirm demo 2027-01-20T10:00:00+05:30` (future timestamp). Repeat it: the booking is idempotent. Dashboard increments once.
-9. On another consented lead send `Do not contact me`; inspect the CRM and confirm no follow-up is pending. For human review, say `human please` on another lead.
-10. Select Run scheduler check after ingesting your sample leads. The management report appears in the outbox once per UTC date; automatic generation normally begins at 18:00 UTC. The report is a cumulative snapshot, not a daily cohort. Use a fresh database for repeated demos on the same day.
+| Requirement | Implementation | Status |
+|---|---|---|
+| Business understanding | [Business and technical report](docs/assignment.md) | Documented |
+| Model selection and integration | Configurable API adapter and fallback | Implemented; live verification pending |
+| End-to-end sales agent | Chat, lead state, catalog, booking, escalation | Local workflow |
+| Autonomous follow-ups | Consent, due dates, retry limits, contextual messages | Internal web inbox only |
+| Reporting and business intelligence | Dashboard, daily cumulative report, objections | Implemented |
+| AI evaluation | Regression and benchmark harness | Offline evidence; live benchmark pending |
+| Mandatory demonstration | [Scenario guide](docs/final_demo.md) | Local demo |
+| Live deployment | Docker and Render configuration | Not deployed |
+| Estimated unit economics | [Technical report](docs/assignment.md) | Assumption-based estimates |
 
-## Docker (local or private deployment)
+## Engineering decisions and limitations
 
-```powershell
-docker build -t salespilot .
-docker run --rm -p 127.0.0.1:8000:8000 -v salespilot-data:/data -e OPENAI_API_KEY -e OPENAI_MODEL salespilot
+- Python standard library and SQLite minimize setup time for reviewers. A single worker process is intentional for this prototype; production would use a durable task queue and managed database.
+- Exact price quotes and bookings are server-controlled. The model cannot authorize discounts, execute arbitrary commands or call external tools. The output guard is a limited heuristic, not a complete defense against hallucination.
+- Qualification is a transparent readiness heuristic: budget known (25), staff known (25), matching plan (35), consent (15). It is **not** a conversion prediction.
+- API errors use a labeled deterministic fallback. The current model call still runs inside the request transaction; a production system should separate model inference from DB writes and revalidate state before commit.
+- The scheduler and bookings are simulations; no actual merchant messages or Shopify appointments are created.
+- Public hosting requires HTTPS, a demo password, appropriate secret management, persistent storage and cost review. Never use real customer records in this shared sandbox.
+- Live accuracy, latency, token costs and conversion impact need a real controlled pilot. No such results are claimed.
+
+## Repository map
+
+```text
+app.py                     Sales policies, model adapter, CRM, reporting
+server.py                  HTTP transport and demo authentication
+catalog.json               Editable product knowledge snapshot
+static/index.html          Sales workspace and audit UI
+tests/                     Regression, HTTP smoke, live benchmark
+docs/                      Business report, evidence, demonstration guide
+Dockerfile / render.yaml   Deployment configuration
+.github/workflows/ci.yml   Repeatable CI
 ```
 
-Keep a single app instance because the scheduler is in-process. For a hosted demo, use a persistent disk mounted at `/data`, port 8000, the environment variables above, and a private access gateway or authenticated reverse proxy. The image does not implement authentication; never publish the raw server or use real customer information. No public URL has been provisioned in this submission. The built-in server is suitable for a small private demo, not production-scale traffic. Docker build has not been executed here.
+## Deployment (optional reviewer setup)
 
-## Structure
+See [deployment guide](docs/deployment.md). Do not publish credentials. For a local Docker run, supply a temporary demo password and use a localhost-bound port.
 
-- `app.py`: business logic, persistence, APIs, model adapter, scheduler, reporting.
-- `server.py`: dependency-free HTTP transport and route dispatch.
-- `catalog.json`: independently editable product knowledge snapshot; review prices before demo.
-- `static/index.html`: browser chat, CRM, metrics and delivery inbox.
-- `tests/evaluate.py`: offline regression tests.
-- `tests/benchmark.py`: optional live model comparison.
-- `docs/`: assignment report, observed test evidence, sample management report.
-
-## Git
-
-This archive includes a local Git history if `.git` is retained during extraction. To publish it to a repository you own:
-
-```powershell
-git log --oneline
-git remote add origin https://github.com/YOUR_USERNAME/salespilot-ai.git
-git push -u origin main
-```
-
-Create the empty remote repository first. Do not upload the database or keys. Review the implementation and be prepared to modify it live. See `docs/assignment.md` for the complete design, evaluation framework, economics and limitations.
-
-## Deployment hardening and final demo
-
-The Render Blueprint (`render.yaml`) uses a paid-capable starter service and persistent disk; review charges before creation. Set `OPENAI_API_KEY` using the hosting secret manager. Non-local binding requires `DEMO_PASSWORD`; use HTTPS and log in as `demo` with the generated password. The shared password is suitable only for a synthetic-data evaluator demo. The health endpoint `/health` is unauthenticated and contains no customer information. Run `python tests/http_smoke.py` to verify the HTTP/authentication boundary. See `docs/final_demo.md` for the final demonstration and verification gates. GitHub Actions runs both test suites on push.
+**Independent educational demonstration; not affiliated with Shopify.**
