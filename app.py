@@ -252,6 +252,23 @@ def worker_tick(force_report=False):
 @app.get('/api/dashboard')
 def dashboard():
     with db() as c: return jsonify(metrics(c))
+@app.get('/api/insights')
+def insights():
+    # Report actual persisted events, not simulated performance claims.
+    with db() as c:
+        ls=[dict(x) for x in c.execute('SELECT * FROM leads')]
+        active=[l for l in ls if l['status'] in ('new','engaged','qualified')]
+        priority=sorted([dict(id=l['id'],name=l['name'],status=l['status'],score=qualification(l)['score'],plan=l['plan'],due=l['due'],consent=bool(l['consent'])) for l in active],key=lambda x:(-x['score'],x['id']))
+        dates=[(now().date()-timedelta(days=i)).isoformat() for i in range(6,-1,-1)]
+        trend=[dict(day=d,leads=c.execute('SELECT COUNT(*) FROM leads WHERE substr(created,1,10)=?',(d,)).fetchone()[0],bookings=c.execute('SELECT COUNT(*) FROM bookings WHERE substr(created,1,10)=?',(d,)).fetchone()[0]) for d in dates]
+        modes={x['mode']:x['n'] for x in c.execute("SELECT mode,COUNT(*) n FROM messages WHERE role='assistant' AND mode!='scheduler' GROUP BY mode")}
+        failures={x['failure_code']:x['n'] for x in c.execute('SELECT failure_code,COUNT(*) n FROM decisions WHERE failure_code IS NOT NULL GROUP BY failure_code')}
+        queue={x['state']:x['n'] for x in c.execute('SELECT state,COUNT(*) n FROM delivery_jobs GROUP BY state')}
+        bookings=c.execute('SELECT COUNT(*) FROM bookings').fetchone()[0]
+        due=sum(bool(l['consent'] and l['due'] and l['attempts']<3 and l['status'] in ('engaged','qualified')) for l in ls)
+        incomplete=sum(l['budget'] is None or l['staff'] is None for l in active)
+        cost=c.execute("SELECT COALESCE(SUM(cost),0) FROM messages WHERE role='assistant'").fetchone()[0]
+        return jsonify(priority=priority,trend=trend,modes=modes,failures=failures,delivery=queue,followups_pending=due,active_incomplete=incomplete,bookings=bookings,cost_per_booking=round(cost/bookings,6) if bookings else None,scope='Synthetic CRM records; UTC event dates; model cost only')
 @app.get('/api/outbox')
 def outbox():
     with db() as c: return jsonify([dict(r) for r in c.execute('SELECT * FROM outbox ORDER BY id DESC')])

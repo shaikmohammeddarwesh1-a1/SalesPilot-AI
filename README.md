@@ -27,6 +27,14 @@ Shaik Mohammed Darwesh · NIT Agartala
 
 > Submission status: local application and public source code; cloud deployment and live model benchmarking have not been completed. Without an API key the system uses a clearly labeled deterministic fallback. The LLM proposes structured intent, evidence-backed fields and allowlisted actions; deterministic policies validate and execute them. Live structured-output calls remain unverified.
 
+## Reviewer preview
+
+![Illustrative sales dashboard layout](docs/dashboard-preview.svg)
+
+*Illustrative layout with synthetic example values, not a captured screenshot or measured results. Run the app to see real persisted demo metrics.*
+
+The workspace includes pipeline bars, seven-day activity, searchable CRM, explainable readiness, decision history, delivery status and CSV export.
+
 ## Quick start
 
 ```bash
@@ -155,6 +163,10 @@ The service now supports client request IDs for transactional replay protection,
 ## External integration adapters (Phase 3)
 
 Confirmed sandbox demo bookings can be exported as timezone-correct `.ics` calendar events from the workspace. Optional SMTP test delivery queues follow-ups, booking invitations and management reports to one administrator-configured authorized test inbox. The default is internal delivery only. No real Shopify appointment or customer email is created. See [integration guide](docs/integrations.md) and [offline integration tests](tests/test_integrations.py).
+
+## Dashboard and analytics (Phase 4)
+
+The dashboard reads actual synthetic CRM events from `/api/insights`, including active lead priority, eligible follow-ups, UTC activity, response modes, failure reasons, delivery states and estimated model-only cost per sandbox booking. CRM filtering and CSV export run in the browser. The dashboard is responsive and dependency-free. A static illustrative preview is included above; browser rendering has not yet been independently verified.
 
 ## Repository map
 
