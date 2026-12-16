@@ -5,11 +5,12 @@ from pathlib import Path
 from contextlib import contextmanager
 from server import App, request, jsonify, send_from_directory
 from planner import propose, validate_plan, authorized_command
+from providers import configured,model_id,provider
 from integrations import calendar_invite, enabled as smtp_enabled, send_test_message
 from policy import is_optout, unsafe_instruction, human_request, declined, ambiguous_request, ambiguous_numbers, safe_reply
 ROOT = Path(__file__).parent
 DB = os.getenv('DB_PATH', str(ROOT/'sales.db'))
-MODEL = os.getenv('OPENAI_MODEL','gpt-5.4-mini')
+MODEL = model_id()
 app = App(__name__)
 def now(): return datetime.now(timezone.utc)
 def stamp(d=None): return (d or now()).isoformat()
@@ -94,7 +95,7 @@ def chat():
                 return jsonify(json.loads(receipt['response']))
         context=[{'role':r['role'],'content':r['body']} for r in c.execute("SELECT role,body FROM messages WHERE lead=? AND role IN ('user','assistant') ORDER BY id DESC LIMIT 6",(i,))][::-1]
     explicit_policy=is_optout(original) or unsafe_instruction(original) or ambiguous_request(original) or declined(original) or human_request(original) or 'discount' in low or 'coupon' in low or low.startswith(('callback ','confirm demo '))
-    if not explicit_policy and not d.get('simulate_failure') and os.getenv('OPENAI_API_KEY') and snapshot['status'] not in ('lost','escalated','opted_out'):
+    if not explicit_policy and not d.get('simulate_failure') and configured() and snapshot['status'] not in ('lost','escalated','opted_out'):
         try:
             plan,planner_tokens,planner_cost=propose(context,snapshot,catalog(),original,MODEL)
             plan=validate_plan(plan,original)
@@ -178,7 +179,7 @@ def chat():
                     if not safe_reply(reply,p['name'] if p else None): raise ValueError('Planner reply rejected')
                     mode='llm'
                 except Exception as exc:
-                    reply=fallback; mode='fallback'; failure_code=type(exc).__name__ if os.getenv('OPENAI_API_KEY') else 'NO_API_KEY'
+                    reply=fallback; mode='fallback'; failure_code=type(exc).__name__ if configured() else 'NO_API_KEY'
                     if planner_failure: failure_code=planner_failure
                     if d.get('simulate_failure'): failure_code='SIMULATED_FAILURE'
                 reason='catalog fit' if p else 'qualification incomplete or no fit'
@@ -198,7 +199,7 @@ def decisions(i):
         return jsonify(qualification=qualification(l),decisions=rows)
 @app.get('/api/health')
 def capabilities():
-    return jsonify(model_configured=bool(os.getenv('OPENAI_API_KEY')),model=MODEL,delivery='SMTP authorized test inbox' if smtp_enabled() else 'synthetic web inbox',booking='sandbox with calendar export')
+    return jsonify(model_configured=configured(),model=MODEL,provider=provider(),delivery='SMTP authorized test inbox' if smtp_enabled() else 'synthetic web inbox',booking='sandbox with calendar export')
 @app.get('/api/leads/<i>/calendar')
 def calendar_file(i):
     with db() as c:

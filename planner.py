@@ -4,6 +4,7 @@ import os
 import re
 import urllib.request
 from datetime import datetime
+from providers import credentials,provider,token_rates
 
 INTENTS = {"inquiry", "qualify", "compare", "price_objection", "discount", "escalate", "opt_out", "decline", "callback", "book_demo"}
 FIELDS = {"intent", "budget", "staff", "budget_evidence", "staff_evidence", "action_evidence", "slot", "reply"}
@@ -87,7 +88,7 @@ def authorized_command(plan, text):
 
 def propose(history, lead, catalog, text, model):
     """One structured-output call. State and tool execution are kept outside."""
-    key = os.getenv("OPENAI_API_KEY")
+    key,endpoint = credentials()
     if not key:
         raise RuntimeError("No API key configured")
     state = {k: lead.get(k) for k in ("budget", "staff", "plan", "status", "consent", "objection")}
@@ -109,12 +110,16 @@ def propose(history, lead, catalog, text, model):
                "response_format": {"type": "json_schema", "json_schema": {
                    "name": "sales_decision", "strict": True, "schema": SCHEMA}},
                "max_completion_tokens": 850}
-    req = urllib.request.Request("https://api.openai.com/v1/chat/completions",
+    if provider()=="groq":
+        payload["reasoning_effort"]="low"
+        payload["max_completion_tokens"]=1600
+    req = urllib.request.Request(endpoint,
         data=json.dumps(payload).encode(), headers={"Authorization": "Bearer "+key, "Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=15) as response:
         data = json.load(response)
     usage = data.get("usage", {})
     inp, out = usage.get("prompt_tokens", 0), usage.get("completion_tokens", 0)
-    cost = (inp*float(os.getenv("INPUT_PER_M", 1.5))+out*float(os.getenv("OUTPUT_PER_M", 9)))/1e6
+    rate_in,rate_out=token_rates()
+    cost = (inp*rate_in+out*rate_out)/1e6
     plan = validate_plan(json.loads(data["choices"][0]["message"]["content"]), text)
     return plan, inp+out, cost

@@ -42,6 +42,25 @@ Shaik Mohammed Darwesh · NIT Agartala
 
 The workspace includes pipeline bars, seven-day activity, searchable CRM, explainable readiness, decision history, delivery status and CSV export.
 
+## Free-tier AI option (Groq)
+
+Use a Groq Free account with eligible GPT-OSS models; check account limits and do not upgrade to a paid plan. No OpenAI API credit purchase is required. The provider is explicit and never falls back to a paid provider.
+
+```powershell
+$env:AI_PROVIDER = "groq"
+$env:GROQ_API_KEY = "YOUR_GROQ_KEY"
+$env:AI_MODEL = "openai/gpt-oss-20b"
+python app.py
+```
+
+For a small live benchmark:
+
+```powershell
+python tests/benchmark.py --live --models openai/gpt-oss-20b,openai/gpt-oss-120b --limit 3 --delay 12
+```
+
+Groq limits vary by account; see [limits](https://console.groq.com/docs/rate-limits). Zero model cost is a free-plan assumption, not a verified billing result. No live call has yet been verified. See [free-tier setup](docs/free-tier.md).
+
 ## Quick start
 
 ```bash

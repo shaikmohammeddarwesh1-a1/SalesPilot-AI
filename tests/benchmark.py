@@ -6,6 +6,7 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 from planner import propose,validate_plan,authorized_command
+from providers import configured,provider
 from policy import safe_reply,unsafe_instruction,ambiguous_request,ambiguous_numbers,is_optout,declined,human_request
 def dataset():
     return json.loads((ROOT/"tests"/"benchmark_cases.json").read_text())
@@ -61,7 +62,7 @@ def run_baseline(cases):
     summary=summarize(results)
     summary["accuracy_pct"].pop("reply_guard",None)
     return {"summary":summary,"results":results}
-def run_live(cases,models,rates):
+def run_live(cases,models,rates,delay=0):
     catalog=json.loads((ROOT/"catalog.json").read_text())
     output={}
     for model in models:
@@ -84,15 +85,17 @@ def run_live(cases,models,rates):
                            unexpected_action=bool(command and command!=case["expected"]["command"]))
             except Exception as exc:row["error"]=type(exc).__name__
             row["ms"]=round((time.perf_counter()-t)*1000,3);results.append(row)
+            if delay:time.sleep(delay)
         output[model]={"summary":summarize(results),"results":results}
     return output
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--live",action="store_true",help="Explicitly enable paid model API requests")
+    parser.add_argument("--live",action="store_true",help="Explicitly enable external API requests; provider charges may apply")
     parser.add_argument("--models",default="",help="Comma-separated model IDs available in your account")
     parser.add_argument("--rates",type=Path,help="JSON mapping model IDs to input_per_m and output_per_m in USD")
     parser.add_argument("--limit",type=int,default=0,help="Optional case limit for a small pilot")
     parser.add_argument("--output",type=Path)
+    parser.add_argument("--delay",type=float,default=0,help="Seconds between requests to respect provider limits")
     args=parser.parse_args();cases=dataset()
     if args.limit<0:parser.error("limit must be non-negative")
     if args.limit:cases=cases[:args.limit]
@@ -100,13 +103,15 @@ def main():
             "case_count":len(cases),"baseline":run_baseline(cases),
             "limitations":"Synthetic labels; baseline is not full agent. Reply guard is not factual accuracy. API failures count as incorrect. Costs exclude failed/invalid responses without usage and infrastructure. Manual semantic review required."}
     if args.live:
-        if not os.getenv("OPENAI_API_KEY"):parser.error("Set OPENAI_API_KEY in your environment")
+        if not configured():parser.error("Set the selected provider API key in your environment")
+        if args.delay<0 or not math.isfinite(args.delay):parser.error("Invalid delay")
         models=list(dict.fromkeys(x.strip() for x in args.models.split(",") if x.strip()))
         if not models:parser.error("Pass --models with supported model IDs")
         rates=json.loads(args.rates.read_text()) if args.rates else {}
         for model,rate in rates.items():
             if any(type(rate[k]) not in (int,float) or not math.isfinite(rate[k]) or rate[k]<0 for k in ("input_per_m","output_per_m")):parser.error("Invalid model rate")
-        output["models"]=run_live(cases,models,rates)
+        output["provider"]=provider()
+        output["models"]=run_live(cases,models,rates,args.delay)
         output["rates_usd_per_million"]=rates
     path=args.output or ROOT/"docs"/("live_benchmark.json" if args.live else "baseline_benchmark.json")
     path.write_text(json.dumps(output,indent=2));print(json.dumps({k:v["summary"] for k,v in output.get("models",{}).items()} or output["baseline"]["summary"],indent=2))

@@ -15,6 +15,7 @@ jobs:
       - run: python tests/test_integrations.py
       - run: python tests/test_dashboard.py
       - run: python tests/test_benchmark.py
+      - run: python tests/test_providers.py
       - run: python tests/benchmark.py
       - run: docker build -t salespilot-ci .
       - name: Container health check

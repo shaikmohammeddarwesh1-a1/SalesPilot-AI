@@ -14,3 +14,5 @@ Render Blueprint: import render.yaml, confirm plan and disk charges, configure O
 The application is intentionally single-instance. Do not use real merchant data. This is not an official Shopify integration.
 
 Current submission: local demo, deployment files provided, no hosted URL.
+
+For Groq Free, set AI_PROVIDER=groq, GROQ_API_KEY in the hosting secret manager, AI_MODEL=openai/gpt-oss-20b. Set DB_PATH=/tmp/sales.db only for ephemeral free hosting. Do not use the paid starter Blueprint if you want no hosting charges.
